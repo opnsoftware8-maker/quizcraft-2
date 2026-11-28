@@ -2,10 +2,35 @@ import { GoogleGenAI } from "@google/genai";
 
 let defaultAiClient: GoogleGenAI | null = null;
 
+export class MissingGeminiKeyError extends Error {
+  readonly code = "MISSING_API_KEY";
+
+  constructor(
+    message = "ไม่พบ Gemini API Key กรุณาระบุในหน้าต่างตั้งค่า API Key ของแอป หรือตั้งค่า GEMINI_API_KEY ในระบบ (Settings > Secrets)"
+  ) {
+    super(message);
+    this.name = "MissingGeminiKeyError";
+  }
+}
+
+export function isMissingGeminiKeyError(error: unknown): boolean {
+  return (
+    error instanceof MissingGeminiKeyError ||
+    (typeof error === "object" &&
+      error !== null &&
+      ((error as { code?: unknown }).code === "MISSING_API_KEY" ||
+        (error as { name?: unknown }).name === "MissingGeminiKeyError"))
+  );
+}
+
+export function hasGeminiApiKey(customApiKey?: string): boolean {
+  return Boolean(customApiKey?.trim() || process.env.GEMINI_API_KEY?.trim());
+}
+
 export function getAiClient(customApiKey?: string): GoogleGenAI {
-  const key = customApiKey?.trim() || process.env.GEMINI_API_KEY;
+  const key = customApiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
   if (!key) {
-    throw new Error("ไม่พบ Gemini API Key กรุณาระบุในหน้าต่างตั้งค่าหรือในระบบ");
+    throw new MissingGeminiKeyError();
   }
 
   // If a custom key is provided, create a client for that specific request
@@ -40,11 +65,10 @@ export const ai = {
   },
 };
 
-// Primary cost-efficient production model: gemini-3.1-flash-lite with resilient fallbacks
+// Primary cost-efficient production model: gemini-3.1-flash-lite with resilient fallback
 export const TEXT_MODELS = [
   "gemini-3.1-flash-lite",
   "gemini-4-hydrogen",
-  "gemini-flash-latest",
 ];
 
 function sleep(ms: number): Promise<void> {
@@ -115,7 +139,6 @@ export async function generateContentWithFallback(options: {
               [
                 models[0],
                 "gemini-3.1-flash-lite",
-                "gemini-flash-latest",
                 "gemini-4-hydrogen",
               ].filter((m): m is string => Boolean(m) && models.includes(m))
             )
@@ -211,7 +234,6 @@ export async function generateChatStreamWithFallback(options: {
               [
                 "gemini-3.1-flash-lite",
                 "gemini-4-hydrogen",
-                "gemini-flash-latest",
                 models[0],
               ].filter((m): m is string => Boolean(m) && models.includes(m))
             )

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Loader2, RotateCcw } from "lucide-react";
+import { Loader2, RotateCcw, KeyRound } from "lucide-react";
 import { InputSection } from "@/components/InputSection";
 import { ModeSelector } from "@/components/ModeSelector";
 import { SummaryReadingView } from "@/components/SummaryReadingView";
@@ -114,7 +114,19 @@ export function LearningStudio({
             <p className="text-xs sm:text-sm text-[#1F1E1D] leading-relaxed">
               {core.apiError}
             </p>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {/api\s*key/i.test(core.apiError) && (
+                <button
+                  type="button"
+                  onClick={onOpenApiKeyModal}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#FAF9F5] border border-[#DFDDD6] text-xs font-medium text-[#1F1E1D] transition-colors cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>
+                    {language === "en" ? "Set API Key" : "ตั้งค่า API Key"}
+                  </span>
+                </button>
+              )}
               {core.retryAction && (
                 <button
                   type="button"

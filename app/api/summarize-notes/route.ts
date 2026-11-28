@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Type } from "@google/genai";
-import { generateContentWithFallback } from "@/lib/gemini";
+import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
 import { StudySummaryData } from "@/types/exam";
 
 export async function POST(req: NextRequest) {
@@ -196,6 +196,12 @@ ${notes.trim()}
 
     return NextResponse.json(parsed);
   } catch (error: any) {
+    if (isMissingGeminiKeyError(error)) {
+      return NextResponse.json(
+        { error: error.message, code: "MISSING_API_KEY" },
+        { status: 400 }
+      );
+    }
     console.error("Error summarizing notes:", error);
     return NextResponse.json(
       { error: error?.message || "เกิดข้อผิดพลาดในการสังเคราะห์สรุปเนื้อหา" },

@@ -4,7 +4,12 @@ import {
   GenerateContentResponse,
   Type,
 } from "@google/genai";
-import { generateChatStreamWithFallback } from "@/lib/gemini";
+import {
+  generateChatStreamWithFallback,
+  hasGeminiApiKey,
+  MissingGeminiKeyError,
+  isMissingGeminiKeyError,
+} from "@/lib/gemini";
 import {
   evaluateFormulaWithMathJs,
   MathVariableInput,
@@ -330,6 +335,14 @@ export async function POST(req: NextRequest) {
       body?.chatMode === "casual" ? "casual" : "tutor";
     const customApiKey: string | undefined =
       body?.customApiKey || req.headers.get("x-gemini-api-key") || undefined;
+
+    if (!hasGeminiApiKey(customApiKey)) {
+      const missingErr = new MissingGeminiKeyError();
+      return NextResponse.json(
+        { error: missingErr.message, code: "MISSING_API_KEY" },
+        { status: 400 }
+      );
+    }
 
     const rawPersona = body?.persona;
     const personaName =
@@ -906,6 +919,12 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
       },
     });
   } catch (error: any) {
+    if (isMissingGeminiKeyError(error)) {
+      return NextResponse.json(
+        { error: error.message, code: "MISSING_API_KEY" },
+        { status: 400 }
+      );
+    }
     console.error("Chat stream route error:", error);
     return NextResponse.json(
       {

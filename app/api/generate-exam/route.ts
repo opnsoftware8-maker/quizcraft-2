@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateContentWithFallback } from "@/lib/gemini";
+import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
 import { Type } from "@google/genai";
 
 export async function POST(req: NextRequest) {
@@ -191,6 +191,12 @@ ${notes.trim()}
       questions,
     });
   } catch (error: any) {
+    if (isMissingGeminiKeyError(error)) {
+      return NextResponse.json(
+        { error: error.message, code: "MISSING_API_KEY" },
+        { status: 400 }
+      );
+    }
     console.error("Error generating exam:", error);
     return NextResponse.json(
       { error: error?.message || "ไม่สามารถสร้างข้อสอบได้ กรุณาลองใหม่อีกครั้ง" },

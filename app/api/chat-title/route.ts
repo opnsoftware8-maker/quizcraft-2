@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateContentWithFallback } from "@/lib/gemini";
+import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
 
 const EMOJI_STRIP_REGEX =
   /(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)|[\u{1F1E6}-\u{1F1FF}]|[\u2600-\u27BF]\uFE0F?|\d\uFE0F?\u20E3|\uFE0F/gu;
@@ -65,7 +65,9 @@ ${assistantReply}`;
 
     return NextResponse.json({ title: rawTitle });
   } catch (err) {
-    console.error("Chat title generation error:", err);
+    if (!isMissingGeminiKeyError(err)) {
+      console.error("Chat title generation error:", err);
+    }
     return NextResponse.json({ title: "" }, { status: 200 });
   }
 }

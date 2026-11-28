@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateContentWithFallback } from "@/lib/gemini";
+import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
 import { Type } from "@google/genai";
 
 export async function POST(req: NextRequest) {
@@ -76,6 +76,12 @@ LANGUAGE: Thai.`;
     const parsed = JSON.parse(response.text || "{}");
     return NextResponse.json(parsed);
   } catch (error: any) {
+    if (isMissingGeminiKeyError(error)) {
+      return NextResponse.json(
+        { error: error.message, code: "MISSING_API_KEY" },
+        { status: 400 }
+      );
+    }
     console.error("Diagnostic error:", error);
     return NextResponse.json(
       { error: error?.message || "เกิดข้อผิดพลาดในการวิเคราะห์จุดอ่อนด้วย AI" },

@@ -41,7 +41,7 @@ export function isValidGeminiApiKeyFormat(key: string): boolean {
 }
 
 export function getCustomApiHeaders(explicitKey?: string | null): Record<string, string> {
-  const key = explicitKey !== undefined ? explicitKey : getStoredCustomApiKey();
+  const key = (explicitKey && explicitKey.trim()) || getStoredCustomApiKey();
   if (key && key.trim()) {
     return { "x-gemini-api-key": key.trim() };
   }
