@@ -236,6 +236,7 @@ interface PersonaModalProps {
   emotions: AiEmotion[];
   activePersonaId: string;
   isLoading: boolean;
+  generatingGreetingPersonaId?: string | null;
   onCreatePersona: (input: {
     name: string;
     description: string;
@@ -265,6 +266,7 @@ export function PersonaModal({
   emotions,
   activePersonaId,
   isLoading,
+  generatingGreetingPersonaId = null,
   onCreatePersona,
   onUpdatePersona,
   onSaveEmotionsForPersona,
@@ -1105,6 +1107,16 @@ export function PersonaModal({
                           {language === "en" ? "Active" : "กำลังใช้"}
                         </span>
                       )}
+                      {generatingGreetingPersonaId === DEFAULT_PERSONA_KEY && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[#6B6A65]">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>
+                            {language === "en"
+                              ? "Preparing greetings..."
+                              : "กำลังสร้างคำทักทาย..."}
+                          </span>
+                        </span>
+                      )}
                       {defaultEmotions.length > 0 && (
                         <span className="text-[11px] text-[#6B6A65]">
                           {language === "en"
@@ -1215,6 +1227,16 @@ export function PersonaModal({
                           {isSelected && (
                             <span className="text-[11px] font-medium text-[#1F1E1D] bg-white border border-[#DFDDD6] px-2 py-0.5 rounded-md">
                               {language === "en" ? "Active" : "กำลังใช้"}
+                            </span>
+                          )}
+                          {generatingGreetingPersonaId === persona.id && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-[#6B6A65]">
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              <span>
+                                {language === "en"
+                                  ? "Preparing greetings..."
+                                  : "กำลังสร้างคำทักทาย..."}
+                              </span>
                             </span>
                           )}
                           {personaEmotions.length > 0 && (

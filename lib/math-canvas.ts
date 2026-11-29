@@ -1,13 +1,24 @@
 export type MathGridMode = "invisible" | "faint" | "axes";
 export type MathCanvasHeight = "compact" | "standard" | "tall";
+export type MathFillPattern = "solid" | "hatched" | "dots" | "crosshatch";
+export type MathFunctionKind = "cartesian" | "parametric" | "polar";
 
 export interface MathFunctionSpec {
+  kind?: MathFunctionKind;
   expr: string;
+  xExpr?: string;
+  yExpr?: string;
+  rExpr?: string;
   xMin?: number;
   xMax?: number;
+  tMin?: number;
+  tMax?: number;
   color: string;
   dashed?: boolean;
   strokeWidth?: number;
+  fillToY?: number;
+  fillColor?: string;
+  fillOpacity?: number;
   label?: string;
 }
 
@@ -22,9 +33,13 @@ export interface MathCurveSpec {
   closed?: boolean;
   color: string;
   fill?: string;
+  fillOpacity?: number;
+  fillPattern?: MathFillPattern;
   dashed?: boolean;
   strokeWidth?: number;
   arrowEnd?: boolean;
+  showAngles?: boolean;
+  showVertices?: boolean;
   label?: string;
 }
 
@@ -42,15 +57,25 @@ export interface MathLineSpec {
 }
 
 export interface MathShapeSpec {
-  type: "circle" | "rect";
+  type: "circle" | "rect" | "ellipse" | "polygon" | "regularPolygon";
   x: number;
   y: number;
   r?: number;
+  rx?: number;
+  ry?: number;
   width?: number;
   height?: number;
+  sides?: number;
+  rotationDeg?: number;
+  points?: MathCurvePoint[];
   color: string;
   fill?: string;
+  fillOpacity?: number;
+  fillPattern?: MathFillPattern;
   dashed?: boolean;
+  strokeWidth?: number;
+  showAngles?: boolean;
+  label?: string;
 }
 
 export interface MathPointSpec {
@@ -58,6 +83,7 @@ export interface MathPointSpec {
   y: number;
   color: string;
   style?: "filled" | "hollow";
+  radius?: number;
   label?: string;
 }
 
@@ -70,6 +96,165 @@ export interface MathAnnotationSpec {
   fontSize?: "sm" | "md" | "lg";
   align?: "center" | "left" | "right";
   background?: boolean;
+  showAnchorDot?: boolean;
+  dotColor?: string;
+}
+
+export interface MathAngleSpec {
+  vertex: MathCurvePoint;
+  p1?: MathCurvePoint;
+  p2?: MathCurvePoint;
+  startAngleDeg?: number;
+  endAngleDeg?: number;
+  radius?: number;
+  color: string;
+  fill?: string;
+  fillOpacity?: number;
+  label?: string;
+  showDegrees?: boolean;
+  rightAngleSquare?: boolean;
+  reflex?: boolean;
+}
+
+export type ChessPieceCode =
+  | "K"
+  | "Q"
+  | "R"
+  | "B"
+  | "N"
+  | "P"
+  | "k"
+  | "q"
+  | "r"
+  | "b"
+  | "n"
+  | "p";
+
+export interface MathBoardCellSpec {
+  row: number;
+  col: number;
+  fill?: string;
+  text?: string;
+  textColor?: string;
+  piece?: ChessPieceCode;
+  highlight?: string;
+}
+
+export interface MathBoardSpec {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rows: number;
+  cols: number;
+  style?: "checkerboard" | "grid" | "matrix";
+  preset?: "chessboard" | "chess_start";
+  lightColor?: string;
+  darkColor?: string;
+  borderColor?: string;
+  gridLineColor?: string;
+  showCoordinates?: boolean;
+  cells?: MathBoardCellSpec[];
+  label?: string;
+}
+
+export type Math3DSolidKind =
+  | "cube"
+  | "cuboid"
+  | "pyramid"
+  | "prism"
+  | "cone"
+  | "cylinder"
+  | "sphere"
+  | "tetrahedron"
+  | "octahedron"
+  | "polyhedron";
+
+export interface Math3DSolidSpec {
+  kind: Math3DSolidKind;
+  x?: number;
+  y?: number;
+  z?: number;
+  size?: number;
+  dx?: number;
+  dy?: number;
+  dz?: number;
+  radius?: number;
+  height?: number;
+  sides?: number;
+  segments?: number;
+  vertices?: [number, number, number][];
+  faces?: number[][];
+  color: string;
+  fill?: string;
+  opacity?: number;
+  wireframe?: boolean;
+  showHiddenEdges?: boolean;
+  showVertices?: boolean;
+  label?: string;
+}
+
+export interface Math3DLineSpec {
+  from: [number, number, number];
+  to: [number, number, number];
+  color: string;
+  strokeWidth?: number;
+  dashed?: boolean;
+  arrowStart?: boolean;
+  arrowEnd?: boolean;
+  label?: string;
+}
+
+export interface Math3DCurveSpec {
+  xExpr: string;
+  yExpr: string;
+  zExpr: string;
+  tMin: number;
+  tMax: number;
+  color: string;
+  strokeWidth?: number;
+  dashed?: boolean;
+  label?: string;
+}
+
+export interface Math3DSurfaceSpec {
+  zExpr: string;
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  steps?: number;
+  color: string;
+  fill?: string;
+  opacity?: number;
+  label?: string;
+}
+
+export interface Math3DPointSpec {
+  x: number;
+  y: number;
+  z: number;
+  color: string;
+  label?: string;
+}
+
+export interface MathScene3DSpec {
+  azimuthDeg?: number;
+  elevationDeg?: number;
+  perspective?: number;
+  showAxes?: boolean;
+  axisLength?: number;
+  xLabel?: string;
+  yLabel?: string;
+  zLabel?: string;
+  centerX?: number;
+  centerY?: number;
+  scale?: number;
+  solids: Math3DSolidSpec[];
+  lines3d: Math3DLineSpec[];
+  curves3d: Math3DCurveSpec[];
+  surfaces3d: Math3DSurfaceSpec[];
+  points3d: Math3DPointSpec[];
 }
 
 export interface MathCanvasData {
@@ -78,6 +263,8 @@ export interface MathCanvasData {
   subject?: string;
   gridMode: MathGridMode;
   canvasHeight: MathCanvasHeight;
+  backgroundColor?: string;
+  showAnnotationDots?: boolean;
   xMin: number;
   xMax: number;
   yMin: number;
@@ -92,6 +279,9 @@ export interface MathCanvasData {
   shapes: MathShapeSpec[];
   points: MathPointSpec[];
   annotations: MathAnnotationSpec[];
+  angles?: MathAngleSpec[];
+  boards?: MathBoardSpec[];
+  scene3d?: MathScene3DSpec;
   summary?: string;
 }
 
@@ -103,32 +293,56 @@ function cleanText(val: unknown, fallback = ""): string {
   return val.replace(EMOJI_STRIP_REGEX, "").trim() || fallback;
 }
 
-function cleanColor(val: unknown, fallback = "#1F1E1D"): string {
+const CSS_COLOR_NAME_ALIASES: Record<string, string> = {
+  ink: "#1F1E1D",
+  slate: "#475569",
+  azure: "#0284C7",
+  emerald: "#059669",
+  amber: "#D97706",
+};
+
+const SAFE_CSS_COLOR_TOKEN = /^[a-zA-Z]{3,24}$/;
+const SAFE_HEX_COLOR = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const SAFE_FUNC_COLOR =
+  /^(?:rgba?|hsla?|oklch|oklab|lab|lch)\(\s*[-+0-9.%\s,/deg rad turn]+\)$/i;
+
+export function cleanColor(val: unknown, fallback = "#1F1E1D"): string {
   if (typeof val !== "string") return fallback;
   const trimmed = val.trim();
-  if (/^#[0-9a-fA-F]{3,8}$/.test(trimmed)) return trimmed;
-  if (/^rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*(?:0?\.\d+|1|0))?\s*\)$/.test(trimmed)) {
+  if (!trimmed) return fallback;
+  const lower = trimmed.toLowerCase();
+  if (lower === "none") return "none";
+  if (lower === "transparent") return fallback;
+
+  // Strip alpha from #RGBA or #RRGGBBAA so every color is 100% solid opaque
+  if (SAFE_HEX_COLOR.test(trimmed)) {
+    if (trimmed.length === 5) return trimmed.slice(0, 4);
+    if (trimmed.length === 9) return trimmed.slice(0, 7);
     return trimmed;
   }
-  const named: Record<string, string> = {
-    black: "#1F1E1D",
-    ink: "#1F1E1D",
-    gray: "#6B6A65",
-    grey: "#6B6A65",
-    blue: "#0284C7",
-    azure: "#0284C7",
-    red: "#DC2626",
-    crimson: "#DC2626",
-    green: "#059669",
-    emerald: "#059669",
-    amber: "#D97706",
-    orange: "#D97706",
-    yellow: "#CA8A04",
-    purple: "#7C3AED",
-    violet: "#7C3AED",
-    teal: "#0D9488",
-  };
-  return named[trimmed.toLowerCase()] || fallback;
+
+  // Strip alpha from rgba(...), hsla(...), or modern CSS color(... / alpha)
+  if (SAFE_FUNC_COLOR.test(trimmed)) {
+    const rgbaMatch =
+      /^rgba\(\s*([-+0-9.%]+)\s*,\s*([-+0-9.%]+)\s*,\s*([-+0-9.%]+)\s*,\s*[-+0-9.%]+\s*\)$/i.exec(
+        trimmed
+      );
+    if (rgbaMatch) {
+      return `rgb(${rgbaMatch[1]}, ${rgbaMatch[2]}, ${rgbaMatch[3]})`;
+    }
+    const hslaMatch =
+      /^hsla\(\s*([-+0-9.deg rad turn]+)\s*,\s*([-+0-9.%]+)\s*,\s*([-+0-9.%]+)\s*,\s*[-+0-9.%]+\s*\)$/i.exec(
+        trimmed
+      );
+    if (hslaMatch) {
+      return `hsl(${hslaMatch[1]}, ${hslaMatch[2]}, ${hslaMatch[3]})`;
+    }
+    return trimmed.replace(/\s*\/\s*[-+0-9.%]+\s*\)$/, ")");
+  }
+
+  if (CSS_COLOR_NAME_ALIASES[lower]) return CSS_COLOR_NAME_ALIASES[lower];
+  if (SAFE_CSS_COLOR_TOKEN.test(lower)) return lower;
+  return fallback;
 }
 
 function toFiniteNumber(val: unknown): number | null {
@@ -138,6 +352,22 @@ function toFiniteNumber(val: unknown): number | null {
     if (Number.isFinite(n)) return n;
   }
   return null;
+}
+
+function forceOpaqueOpacity(): number {
+  return 1;
+}
+
+function cleanPattern(val: unknown): MathFillPattern | undefined {
+  if (
+    val === "solid" ||
+    val === "hatched" ||
+    val === "dots" ||
+    val === "crosshatch"
+  ) {
+    return val;
+  }
+  return undefined;
 }
 
 function computeNiceStep(span: number): number {
@@ -151,6 +381,64 @@ function computeNiceStep(span: number): number {
   return 10 * pow10;
 }
 
+function parseTuple3(val: unknown): [number, number, number] | null {
+  if (Array.isArray(val) && val.length >= 3) {
+    const x = toFiniteNumber(val[0]);
+    const y = toFiniteNumber(val[1]);
+    const z = toFiniteNumber(val[2]);
+    if (x !== null && y !== null && z !== null) return [x, y, z];
+  } else if (val && typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    const x = toFiniteNumber(obj.x);
+    const y = toFiniteNumber(obj.y);
+    const z = toFiniteNumber(obj.z);
+    if (x !== null && y !== null && z !== null) return [x, y, z];
+  }
+  return null;
+}
+
+function parsePoint2(val: unknown): MathCurvePoint | null {
+  if (Array.isArray(val) && val.length >= 2) {
+    const x = toFiniteNumber(val[0]);
+    const y = toFiniteNumber(val[1]);
+    if (x !== null && y !== null) return { x, y };
+  } else if (val && typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    const x = toFiniteNumber(obj.x);
+    const y = toFiniteNumber(obj.y);
+    if (x !== null && y !== null) return { x, y };
+  }
+  return null;
+}
+
+const VALID_CHESS_PIECES = new Set<ChessPieceCode>([
+  "K",
+  "Q",
+  "R",
+  "B",
+  "N",
+  "P",
+  "k",
+  "q",
+  "r",
+  "b",
+  "n",
+  "p",
+]);
+
+const VALID_SOLID_KINDS = new Set<Math3DSolidKind>([
+  "cube",
+  "cuboid",
+  "pyramid",
+  "prism",
+  "cone",
+  "cylinder",
+  "sphere",
+  "tetrahedron",
+  "octahedron",
+  "polyhedron",
+]);
+
 export function normalizeMathCanvasToolArgs(
   rawArgs: unknown,
   idSeed: string
@@ -162,15 +450,23 @@ export function normalizeMathCanvasToolArgs(
   const subject = cleanText(args.subject);
   const summary = cleanText(args.summary);
 
-  const rawGridMode = typeof args.gridMode === "string" ? args.gridMode.toLowerCase() : "";
+  const rawGridMode =
+    typeof args.gridMode === "string" ? args.gridMode.toLowerCase() : "";
   const gridMode: MathGridMode =
     rawGridMode === "invisible" || rawGridMode === "faint" || rawGridMode === "axes"
       ? rawGridMode
       : "axes";
 
-  const rawHeight = typeof args.canvasHeight === "string" ? args.canvasHeight.toLowerCase() : "";
+  const rawHeight =
+    typeof args.canvasHeight === "string" ? args.canvasHeight.toLowerCase() : "";
   const canvasHeight: MathCanvasHeight =
     rawHeight === "compact" || rawHeight === "tall" ? rawHeight : "standard";
+
+  const backgroundColor = args.backgroundColor
+    ? cleanColor(args.backgroundColor, "#FFFFFF")
+    : undefined;
+  const showAnnotationDots =
+    args.showAnnotationDots === undefined ? true : Boolean(args.showAnnotationDots);
 
   let xMin = toFiniteNumber(args.xMin) ?? -10;
   let xMax = toFiniteNumber(args.xMax) ?? 10;
@@ -187,30 +483,57 @@ export function normalizeMathCanvasToolArgs(
   const rawXStep = toFiniteNumber(args.xStep);
   const rawYStep = toFiniteNumber(args.yStep);
   const xStep =
-    rawXStep && rawXStep > 0 && (xMax - xMin) / rawXStep <= 60
+    rawXStep && rawXStep > 0 && (xMax - xMin) / rawXStep <= 80
       ? rawXStep
       : computeNiceStep(xMax - xMin);
   const yStep =
-    rawYStep && rawYStep > 0 && (yMax - yMin) / rawYStep <= 60
+    rawYStep && rawYStep > 0 && (yMax - yMin) / rawYStep <= 80
       ? rawYStep
       : computeNiceStep(yMax - yMin);
 
   const functions: MathFunctionSpec[] = [];
   if (Array.isArray(args.functions)) {
-    for (const f of args.functions.slice(0, 12)) {
+    for (const f of args.functions.slice(0, 24)) {
       if (!f || typeof f !== "object") continue;
       const obj = f as Record<string, unknown>;
+      const rawKind =
+        typeof obj.kind === "string" ? obj.kind.toLowerCase() : "cartesian";
+      const kind: MathFunctionKind =
+        rawKind === "parametric" || rawKind === "polar" ? rawKind : "cartesian";
+
       const expr = cleanText(obj.expr);
-      if (!expr) continue;
+      const xExpr = cleanText(obj.xExpr);
+      const yExpr = cleanText(obj.yExpr);
+      const rExpr = cleanText(obj.rExpr);
+
+      if (kind === "cartesian" && !expr) continue;
+      if (kind === "parametric" && (!xExpr || !yExpr)) continue;
+      if (kind === "polar" && !rExpr && !expr) continue;
+
       const fxMin = toFiniteNumber(obj.xMin) ?? undefined;
       const fxMax = toFiniteNumber(obj.xMax) ?? undefined;
+      const tMin = toFiniteNumber(obj.tMin) ?? undefined;
+      const tMax = toFiniteNumber(obj.tMax) ?? undefined;
+      const fillToY = toFiniteNumber(obj.fillToY) ?? undefined;
+
       functions.push({
-        expr,
+        kind,
+        expr: expr || (kind === "polar" ? rExpr : `${xExpr};${yExpr}`),
+        ...(xExpr ? { xExpr } : {}),
+        ...(yExpr ? { yExpr } : {}),
+        ...(rExpr ? { rExpr } : {}),
         ...(fxMin !== undefined ? { xMin: fxMin } : {}),
         ...(fxMax !== undefined ? { xMax: fxMax } : {}),
+        ...(tMin !== undefined ? { tMin } : {}),
+        ...(tMax !== undefined ? { tMax } : {}),
         color: cleanColor(obj.color, "#0284C7"),
         dashed: Boolean(obj.dashed),
         strokeWidth: toFiniteNumber(obj.strokeWidth) ?? 2.4,
+        ...(fillToY !== undefined ? { fillToY } : {}),
+        ...(obj.fillColor
+          ? { fillColor: cleanColor(obj.fillColor, "#BAE6FD") }
+          : {}),
+        fillOpacity: forceOpaqueOpacity(),
         label: cleanText(obj.label) || undefined,
       });
     }
@@ -218,28 +541,36 @@ export function normalizeMathCanvasToolArgs(
 
   const curves: MathCurveSpec[] = [];
   if (Array.isArray(args.curves)) {
-    for (const c of args.curves.slice(0, 20)) {
+    for (const c of args.curves.slice(0, 60)) {
       if (!c || typeof c !== "object") continue;
       const obj = c as Record<string, unknown>;
       if (!Array.isArray(obj.points)) continue;
       const pts: MathCurvePoint[] = [];
-      for (const pt of obj.points.slice(0, 200)) {
-        if (!pt || typeof pt !== "object") continue;
-        const p = pt as Record<string, unknown>;
-        const x = toFiniteNumber(p.x);
-        const y = toFiniteNumber(p.y);
-        if (x !== null && y !== null) pts.push({ x, y });
+      for (const pt of obj.points.slice(0, 500)) {
+        const parsed = parsePoint2(pt);
+        if (parsed) pts.push(parsed);
       }
       if (pts.length < 2) continue;
+      const closed = Boolean(obj.closed);
+      const smooth = obj.smooth !== false;
+      const defaultShowAngles =
+        closed && !smooth && pts.length >= 3 && pts.length <= 12;
       curves.push({
         points: pts,
-        smooth: obj.smooth !== false,
-        closed: Boolean(obj.closed),
+        smooth,
+        closed,
         color: cleanColor(obj.color, "#0284C7"),
-        fill: obj.fill ? cleanColor(obj.fill, "rgba(2, 132, 199, 0.12)") : undefined,
+        fill: obj.fill ? cleanColor(obj.fill, "#E0F2FE") : undefined,
+        fillOpacity: forceOpaqueOpacity(),
+        ...(cleanPattern(obj.fillPattern)
+          ? { fillPattern: cleanPattern(obj.fillPattern) }
+          : {}),
         dashed: Boolean(obj.dashed),
         strokeWidth: toFiniteNumber(obj.strokeWidth) ?? 2.2,
         arrowEnd: Boolean(obj.arrowEnd),
+        showAngles:
+          obj.showAngles !== undefined ? Boolean(obj.showAngles) : defaultShowAngles,
+        showVertices: Boolean(obj.showVertices),
         label: cleanText(obj.label) || undefined,
       });
     }
@@ -247,7 +578,7 @@ export function normalizeMathCanvasToolArgs(
 
   const lines: MathLineSpec[] = [];
   if (Array.isArray(args.lines)) {
-    for (const l of args.lines.slice(0, 40)) {
+    for (const l of args.lines.slice(0, 200)) {
       if (!l || typeof l !== "object") continue;
       const obj = l as Record<string, unknown>;
       const x1 = toFiniteNumber(obj.x1);
@@ -272,24 +603,88 @@ export function normalizeMathCanvasToolArgs(
 
   const shapes: MathShapeSpec[] = [];
   if (Array.isArray(args.shapes)) {
-    for (const s of args.shapes.slice(0, 25)) {
+    for (const s of args.shapes.slice(0, 120)) {
       if (!s || typeof s !== "object") continue;
       const obj = s as Record<string, unknown>;
-      const type = obj.type === "rect" ? "rect" : obj.type === "circle" ? "circle" : null;
+      const rawType = typeof obj.type === "string" ? obj.type : "";
+      const type: MathShapeSpec["type"] | null =
+        rawType === "rect" ||
+        rawType === "circle" ||
+        rawType === "ellipse" ||
+        rawType === "polygon" ||
+        rawType === "regularPolygon"
+          ? rawType
+          : null;
+      if (!type) continue;
+
+      const commonFill = obj.fill
+        ? cleanColor(obj.fill, "#E0F2FE")
+        : undefined;
+      const common = {
+        color: cleanColor(obj.color, "#0284C7"),
+        ...(commonFill ? { fill: commonFill } : {}),
+        fillOpacity: forceOpaqueOpacity(),
+        ...(cleanPattern(obj.fillPattern)
+          ? { fillPattern: cleanPattern(obj.fillPattern) }
+          : {}),
+        dashed: Boolean(obj.dashed),
+        strokeWidth: toFiniteNumber(obj.strokeWidth) ?? 2,
+        label: cleanText(obj.label) || undefined,
+      };
+
+      if (type === "polygon") {
+        if (!Array.isArray(obj.points)) continue;
+        const pts: MathCurvePoint[] = [];
+        for (const pt of obj.points.slice(0, 100)) {
+          const parsed = parsePoint2(pt);
+          if (parsed) pts.push(parsed);
+        }
+        if (pts.length < 3) continue;
+        shapes.push({
+          type: "polygon",
+          x: pts[0].x,
+          y: pts[0].y,
+          points: pts,
+          showAngles: obj.showAngles !== false,
+          ...common,
+        });
+        continue;
+      }
+
       const x = toFiniteNumber(obj.x);
       const y = toFiniteNumber(obj.y);
-      if (!type || x === null || y === null) continue;
+      if (x === null || y === null) continue;
+
       if (type === "circle") {
         const r = toFiniteNumber(obj.r);
         if (!r || r <= 0) continue;
+        shapes.push({ type: "circle", x, y, r, ...common });
+      } else if (type === "ellipse") {
+        const rx = toFiniteNumber(obj.rx) ?? toFiniteNumber(obj.r);
+        const ry = toFiniteNumber(obj.ry) ?? toFiniteNumber(obj.r);
+        if (!rx || !ry || rx <= 0 || ry <= 0) continue;
         shapes.push({
-          type: "circle",
+          type: "ellipse",
+          x,
+          y,
+          rx,
+          ry,
+          rotationDeg: toFiniteNumber(obj.rotationDeg) ?? 0,
+          ...common,
+        });
+      } else if (type === "regularPolygon") {
+        const r = toFiniteNumber(obj.r) ?? 2;
+        const sides = Math.max(3, Math.min(24, Math.round(toFiniteNumber(obj.sides) ?? 6)));
+        if (r <= 0) continue;
+        shapes.push({
+          type: "regularPolygon",
           x,
           y,
           r,
-          color: cleanColor(obj.color, "#0284C7"),
-          fill: obj.fill ? cleanColor(obj.fill, "rgba(2, 132, 199, 0.1)") : undefined,
-          dashed: Boolean(obj.dashed),
+          sides,
+          rotationDeg: toFiniteNumber(obj.rotationDeg) ?? 0,
+          showAngles: obj.showAngles !== false,
+          ...common,
         });
       } else {
         const width = toFiniteNumber(obj.width);
@@ -301,9 +696,8 @@ export function normalizeMathCanvasToolArgs(
           y,
           width,
           height,
-          color: cleanColor(obj.color, "#0284C7"),
-          fill: obj.fill ? cleanColor(obj.fill, "rgba(2, 132, 199, 0.1)") : undefined,
-          dashed: Boolean(obj.dashed),
+          showAngles: Boolean(obj.showAngles),
+          ...common,
         });
       }
     }
@@ -311,7 +705,7 @@ export function normalizeMathCanvasToolArgs(
 
   const points: MathPointSpec[] = [];
   if (Array.isArray(args.points)) {
-    for (const pt of args.points.slice(0, 40)) {
+    for (const pt of args.points.slice(0, 120)) {
       if (!pt || typeof pt !== "object") continue;
       const obj = pt as Record<string, unknown>;
       const x = toFiniteNumber(obj.x);
@@ -322,6 +716,9 @@ export function normalizeMathCanvasToolArgs(
         y,
         color: cleanColor(obj.color, "#DC2626"),
         style: obj.style === "hollow" ? "hollow" : "filled",
+        ...(toFiniteNumber(obj.radius)
+          ? { radius: Math.max(2, Math.min(12, toFiniteNumber(obj.radius)!)) }
+          : {}),
         label: cleanText(obj.label) || undefined,
       });
     }
@@ -329,7 +726,7 @@ export function normalizeMathCanvasToolArgs(
 
   const annotations: MathAnnotationSpec[] = [];
   if (Array.isArray(args.annotations)) {
-    for (const a of args.annotations.slice(0, 60)) {
+    for (const a of args.annotations.slice(0, 150)) {
       if (!a || typeof a !== "object") continue;
       const obj = a as Record<string, unknown>;
       const x = toFiniteNumber(obj.x);
@@ -340,16 +737,371 @@ export function normalizeMathCanvasToolArgs(
         obj.align === "left" || obj.align === "right" ? obj.align : "center";
       const fontSize =
         obj.fontSize === "sm" || obj.fontSize === "lg" ? obj.fontSize : "md";
+      const color = cleanColor(obj.color, "#1F1E1D");
       annotations.push({
         x,
         y,
         content,
         isLatex: Boolean(obj.isLatex),
-        color: cleanColor(obj.color, "#1F1E1D"),
+        color,
         fontSize,
         align,
         background: obj.background !== false,
+        showAnchorDot:
+          obj.showAnchorDot !== undefined
+            ? Boolean(obj.showAnchorDot)
+            : showAnnotationDots,
+        ...(obj.dotColor ? { dotColor: cleanColor(obj.dotColor, color) } : {}),
       });
+    }
+  }
+
+  const angles: MathAngleSpec[] = [];
+  if (Array.isArray(args.angles)) {
+    for (const ang of args.angles.slice(0, 60)) {
+      if (!ang || typeof ang !== "object") continue;
+      const obj = ang as Record<string, unknown>;
+      const vertex = parsePoint2(obj.vertex);
+      if (!vertex) continue;
+      const p1 = parsePoint2(obj.p1) ?? undefined;
+      const p2 = parsePoint2(obj.p2) ?? undefined;
+      const startAngleDeg = toFiniteNumber(obj.startAngleDeg) ?? undefined;
+      const endAngleDeg = toFiniteNumber(obj.endAngleDeg) ?? undefined;
+      if (
+        (!p1 || !p2) &&
+        (startAngleDeg === undefined || endAngleDeg === undefined)
+      ) {
+        continue;
+      }
+      angles.push({
+        vertex,
+        ...(p1 ? { p1 } : {}),
+        ...(p2 ? { p2 } : {}),
+        ...(startAngleDeg !== undefined ? { startAngleDeg } : {}),
+        ...(endAngleDeg !== undefined ? { endAngleDeg } : {}),
+        ...(toFiniteNumber(obj.radius)
+          ? { radius: Math.max(8, Math.min(80, toFiniteNumber(obj.radius)!)) }
+          : {}),
+        color: cleanColor(obj.color, "#D97706"),
+        ...(obj.fill
+          ? { fill: cleanColor(obj.fill, "#FEF3C7") }
+          : {}),
+        fillOpacity: forceOpaqueOpacity(),
+        label: cleanText(obj.label) || undefined,
+        showDegrees: obj.showDegrees !== false,
+        rightAngleSquare:
+          obj.rightAngleSquare !== undefined
+            ? Boolean(obj.rightAngleSquare)
+            : undefined,
+        reflex: Boolean(obj.reflex),
+      });
+    }
+  }
+
+  const boards: MathBoardSpec[] = [];
+  if (Array.isArray(args.boards)) {
+    for (const b of args.boards.slice(0, 10)) {
+      if (!b || typeof b !== "object") continue;
+      const obj = b as Record<string, unknown>;
+      const preset =
+        obj.preset === "chess_start" || obj.preset === "chessboard"
+          ? obj.preset
+          : undefined;
+      const rows = Math.max(
+        1,
+        Math.min(32, Math.round(toFiniteNumber(obj.rows) ?? (preset ? 8 : 4)))
+      );
+      const cols = Math.max(
+        1,
+        Math.min(32, Math.round(toFiniteNumber(obj.cols) ?? (preset ? 8 : 4)))
+      );
+      const x = toFiniteNumber(obj.x) ?? 0;
+      const y = toFiniteNumber(obj.y) ?? 0;
+      const width = toFiniteNumber(obj.width) ?? cols;
+      const height = toFiniteNumber(obj.height) ?? rows;
+      if (width <= 0 || height <= 0) continue;
+
+      const style: MathBoardSpec["style"] =
+        obj.style === "grid" || obj.style === "matrix" || obj.style === "checkerboard"
+          ? obj.style
+          : preset
+            ? "checkerboard"
+            : "grid";
+
+      const cells: MathBoardCellSpec[] = [];
+      if (Array.isArray(obj.cells)) {
+        for (const cell of obj.cells.slice(0, 512)) {
+          if (!cell || typeof cell !== "object") continue;
+          const cObj = cell as Record<string, unknown>;
+          const row = toFiniteNumber(cObj.row);
+          const col = toFiniteNumber(cObj.col);
+          if (row === null || col === null) continue;
+          const rIdx = Math.round(row);
+          const cIdx = Math.round(col);
+          if (rIdx < 0 || rIdx >= rows || cIdx < 0 || cIdx >= cols) continue;
+          const pieceRaw =
+            typeof cObj.piece === "string" ? cObj.piece.trim() : "";
+          const piece = VALID_CHESS_PIECES.has(pieceRaw as ChessPieceCode)
+            ? (pieceRaw as ChessPieceCode)
+            : undefined;
+          cells.push({
+            row: rIdx,
+            col: cIdx,
+            ...(cObj.fill ? { fill: cleanColor(cObj.fill, "#E2E8F0") } : {}),
+            ...(cleanText(cObj.text) ? { text: cleanText(cObj.text) } : {}),
+            ...(cObj.textColor
+              ? { textColor: cleanColor(cObj.textColor, "#1F1E1D") }
+              : {}),
+            ...(piece ? { piece } : {}),
+            ...(cObj.highlight
+              ? { highlight: cleanColor(cObj.highlight, "#F59E0B") }
+              : {}),
+          });
+        }
+      }
+
+      boards.push({
+        x,
+        y,
+        width,
+        height,
+        rows,
+        cols,
+        style,
+        ...(preset ? { preset } : {}),
+        ...(obj.lightColor
+          ? { lightColor: cleanColor(obj.lightColor, "#F0D9B5") }
+          : {}),
+        ...(obj.darkColor
+          ? { darkColor: cleanColor(obj.darkColor, "#B58863") }
+          : {}),
+        ...(obj.borderColor
+          ? { borderColor: cleanColor(obj.borderColor, "#1F1E1D") }
+          : {}),
+        ...(obj.gridLineColor
+          ? { gridLineColor: cleanColor(obj.gridLineColor, "#CBD5E1") }
+          : {}),
+        showCoordinates:
+          obj.showCoordinates !== undefined
+            ? Boolean(obj.showCoordinates)
+            : Boolean(preset),
+        ...(cells.length > 0 ? { cells } : {}),
+        ...(cleanText(obj.label) ? { label: cleanText(obj.label) } : {}),
+      });
+    }
+  }
+
+  let scene3d: MathScene3DSpec | undefined;
+  if (args.scene3d && typeof args.scene3d === "object") {
+    const sObj = args.scene3d as Record<string, unknown>;
+    const solids: Math3DSolidSpec[] = [];
+    if (Array.isArray(sObj.solids)) {
+      for (const sd of sObj.solids.slice(0, 20)) {
+        if (!sd || typeof sd !== "object") continue;
+        const o = sd as Record<string, unknown>;
+        const rawKind =
+          typeof o.kind === "string" ? o.kind.trim() : "cube";
+        const kind: Math3DSolidKind = VALID_SOLID_KINDS.has(
+          rawKind as Math3DSolidKind
+        )
+          ? (rawKind as Math3DSolidKind)
+          : "cube";
+
+        const vertices: [number, number, number][] = [];
+        if (Array.isArray(o.vertices)) {
+          for (const v of o.vertices.slice(0, 128)) {
+            const parsed = parseTuple3(v);
+            if (parsed) vertices.push(parsed);
+          }
+        }
+        const faces: number[][] = [];
+        if (Array.isArray(o.faces)) {
+          for (const f of o.faces.slice(0, 128)) {
+            if (!Array.isArray(f)) continue;
+            const idxs = f
+              .map((n) => toFiniteNumber(n))
+              .filter((n): n is number => n !== null && n >= 0)
+              .map((n) => Math.round(n));
+            if (idxs.length >= 3) faces.push(idxs);
+          }
+        }
+
+        if (kind === "polyhedron" && (vertices.length < 3 || faces.length < 1)) {
+          continue;
+        }
+
+        solids.push({
+          kind,
+          x: toFiniteNumber(o.x) ?? 0,
+          y: toFiniteNumber(o.y) ?? 0,
+          z: toFiniteNumber(o.z) ?? 0,
+          ...(toFiniteNumber(o.size) !== null
+            ? { size: Math.max(0.1, toFiniteNumber(o.size)!) }
+            : {}),
+          ...(toFiniteNumber(o.dx) !== null
+            ? { dx: Math.max(0.1, toFiniteNumber(o.dx)!) }
+            : {}),
+          ...(toFiniteNumber(o.dy) !== null
+            ? { dy: Math.max(0.1, toFiniteNumber(o.dy)!) }
+            : {}),
+          ...(toFiniteNumber(o.dz) !== null
+            ? { dz: Math.max(0.1, toFiniteNumber(o.dz)!) }
+            : {}),
+          ...(toFiniteNumber(o.radius) !== null
+            ? { radius: Math.max(0.1, toFiniteNumber(o.radius)!) }
+            : {}),
+          ...(toFiniteNumber(o.height) !== null
+            ? { height: Math.max(0.1, toFiniteNumber(o.height)!) }
+            : {}),
+          ...(toFiniteNumber(o.sides) !== null
+            ? { sides: Math.max(3, Math.min(32, Math.round(toFiniteNumber(o.sides)!))) }
+            : {}),
+          ...(toFiniteNumber(o.segments) !== null
+            ? {
+                segments: Math.max(
+                  6,
+                  Math.min(36, Math.round(toFiniteNumber(o.segments)!))
+                ),
+              }
+            : {}),
+          ...(vertices.length > 0 ? { vertices } : {}),
+          ...(faces.length > 0 ? { faces } : {}),
+          color: cleanColor(o.color, "#0284C7"),
+          ...(o.fill
+            ? { fill: cleanColor(o.fill, "#BAE6FD") }
+            : {}),
+          opacity: forceOpaqueOpacity(),
+          wireframe: Boolean(o.wireframe),
+          showHiddenEdges: o.showHiddenEdges !== false,
+          showVertices: Boolean(o.showVertices),
+          ...(cleanText(o.label) ? { label: cleanText(o.label) } : {}),
+        });
+      }
+    }
+
+    const lines3d: Math3DLineSpec[] = [];
+    if (Array.isArray(sObj.lines3d)) {
+      for (const l of sObj.lines3d.slice(0, 120)) {
+        if (!l || typeof l !== "object") continue;
+        const o = l as Record<string, unknown>;
+        const from = parseTuple3(o.from);
+        const to = parseTuple3(o.to);
+        if (!from || !to) continue;
+        lines3d.push({
+          from,
+          to,
+          color: cleanColor(o.color, "#1F1E1D"),
+          strokeWidth: toFiniteNumber(o.strokeWidth) ?? 2.2,
+          dashed: Boolean(o.dashed),
+          arrowStart: Boolean(o.arrowStart),
+          arrowEnd: Boolean(o.arrowEnd),
+          ...(cleanText(o.label) ? { label: cleanText(o.label) } : {}),
+        });
+      }
+    }
+
+    const curves3d: Math3DCurveSpec[] = [];
+    if (Array.isArray(sObj.curves3d)) {
+      for (const c of sObj.curves3d.slice(0, 16)) {
+        if (!c || typeof c !== "object") continue;
+        const o = c as Record<string, unknown>;
+        const xExpr = cleanText(o.xExpr);
+        const yExpr = cleanText(o.yExpr);
+        const zExpr = cleanText(o.zExpr);
+        if (!xExpr || !yExpr || !zExpr) continue;
+        const tMin = toFiniteNumber(o.tMin) ?? 0;
+        const tMax = toFiniteNumber(o.tMax) ?? 6.283185;
+        curves3d.push({
+          xExpr,
+          yExpr,
+          zExpr,
+          tMin,
+          tMax: tMax > tMin ? tMax : tMin + 6.283185,
+          color: cleanColor(o.color, "#7C3AED"),
+          strokeWidth: toFiniteNumber(o.strokeWidth) ?? 2.4,
+          dashed: Boolean(o.dashed),
+          ...(cleanText(o.label) ? { label: cleanText(o.label) } : {}),
+        });
+      }
+    }
+
+    const surfaces3d: Math3DSurfaceSpec[] = [];
+    if (Array.isArray(sObj.surfaces3d)) {
+      for (const sf of sObj.surfaces3d.slice(0, 6)) {
+        if (!sf || typeof sf !== "object") continue;
+        const o = sf as Record<string, unknown>;
+        const zExpr = cleanText(o.zExpr);
+        if (!zExpr) continue;
+        const sxMin = toFiniteNumber(o.xMin) ?? -3;
+        const sxMax = toFiniteNumber(o.xMax) ?? 3;
+        const syMin = toFiniteNumber(o.yMin) ?? -3;
+        const syMax = toFiniteNumber(o.yMax) ?? 3;
+        surfaces3d.push({
+          zExpr,
+          xMin: sxMin,
+          xMax: sxMax > sxMin ? sxMax : sxMin + 6,
+          yMin: syMin,
+          yMax: syMax > syMin ? syMax : syMin + 6,
+          steps: Math.max(6, Math.min(24, Math.round(toFiniteNumber(o.steps) ?? 14))),
+          color: cleanColor(o.color, "#0284C7"),
+          ...(o.fill ? { fill: cleanColor(o.fill, "#38BDF8") } : {}),
+          opacity: forceOpaqueOpacity(),
+          ...(cleanText(o.label) ? { label: cleanText(o.label) } : {}),
+        });
+      }
+    }
+
+    const points3d: Math3DPointSpec[] = [];
+    if (Array.isArray(sObj.points3d)) {
+      for (const pt of sObj.points3d.slice(0, 60)) {
+        if (!pt || typeof pt !== "object") continue;
+        const o = pt as Record<string, unknown>;
+        const x = toFiniteNumber(o.x);
+        const y = toFiniteNumber(o.y);
+        const z = toFiniteNumber(o.z);
+        if (x === null || y === null || z === null) continue;
+        points3d.push({
+          x,
+          y,
+          z,
+          color: cleanColor(o.color, "#DC2626"),
+          ...(cleanText(o.label) ? { label: cleanText(o.label) } : {}),
+        });
+      }
+    }
+
+    if (
+      solids.length +
+        lines3d.length +
+        curves3d.length +
+        surfaces3d.length +
+        points3d.length >
+      0
+    ) {
+      scene3d = {
+        azimuthDeg: toFiniteNumber(sObj.azimuthDeg) ?? 36,
+        elevationDeg: toFiniteNumber(sObj.elevationDeg) ?? 24,
+        perspective: Math.max(0, Math.min(0.4, toFiniteNumber(sObj.perspective) ?? 0.08)),
+        showAxes: sObj.showAxes !== false,
+        axisLength: Math.max(1, toFiniteNumber(sObj.axisLength) ?? 5),
+        xLabel: cleanText(sObj.xLabel, "x"),
+        yLabel: cleanText(sObj.yLabel, "y"),
+        zLabel: cleanText(sObj.zLabel, "z"),
+        ...(toFiniteNumber(sObj.centerX) !== null
+          ? { centerX: toFiniteNumber(sObj.centerX)! }
+          : {}),
+        ...(toFiniteNumber(sObj.centerY) !== null
+          ? { centerY: toFiniteNumber(sObj.centerY)! }
+          : {}),
+        ...(toFiniteNumber(sObj.scale) !== null
+          ? { scale: Math.max(0.1, toFiniteNumber(sObj.scale)!) }
+          : {}),
+        solids,
+        lines3d,
+        curves3d,
+        surfaces3d,
+        points3d,
+      };
     }
   }
 
@@ -359,7 +1111,10 @@ export function normalizeMathCanvasToolArgs(
     lines.length +
     shapes.length +
     points.length +
-    annotations.length;
+    annotations.length +
+    angles.length +
+    boards.length +
+    (scene3d ? 1 : 0);
 
   if (totalItems === 0) {
     return null;
@@ -371,6 +1126,8 @@ export function normalizeMathCanvasToolArgs(
     ...(subject ? { subject } : {}),
     gridMode,
     canvasHeight,
+    ...(backgroundColor ? { backgroundColor } : {}),
+    showAnnotationDots,
     xMin,
     xMax,
     yMin,
@@ -385,6 +1142,9 @@ export function normalizeMathCanvasToolArgs(
     shapes,
     points,
     annotations,
+    ...(angles.length > 0 ? { angles } : {}),
+    ...(boards.length > 0 ? { boards } : {}),
+    ...(scene3d ? { scene3d } : {}),
     ...(summary ? { summary } : {}),
   };
 }

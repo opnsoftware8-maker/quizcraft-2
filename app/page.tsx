@@ -7,6 +7,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Header, AppPage, ChatMode } from "@/components/Header";
 import { ChatComposer } from "@/components/ChatComposer";
 import { ChatMessageList, type ChatMessage } from "@/components/ChatMessageList";
+import { EmptyChatPersonaHero } from "@/components/EmptyChatPersonaHero";
 import { LoginWelcomeView } from "@/components/LoginWelcomeView";
 import { useOpenSolverCore } from "@/hooks/useOpenSolverCore";
 import { useChatStream } from "@/hooks/useChatStream";
@@ -58,7 +59,10 @@ const FeedbackModal = dynamic(
 function ChatWorkspace({ userId }: { userId: string }) {
   const { language } = useLanguage();
   const core = useOpenSolverCore();
-  const personaState = usePersonas(userId);
+  const personaState = usePersonas(userId, {
+    customApiKey: core.customApiKey,
+    language,
+  });
   const historyState = useStudyHistory(userId);
   const [chatMode, setChatMode] = useState<ChatMode>(() => {
     if (typeof window === "undefined") return "tutor";
@@ -271,6 +275,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
         personas={personaState.personas}
         activePersonaId={personaState.activePersonaId}
         activePersona={personaState.activePersona}
+        isGeneratingGreetings={personaState.isGeneratingGreetings}
         onSelectPersona={personaState.selectPersona}
         savedChats={chat.savedChats}
         activeChatId={chat.activeChatId}
@@ -296,7 +301,12 @@ function ChatWorkspace({ userId }: { userId: string }) {
             >
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                 {chat.messages.length === 0 ? (
-                  <div className="flex-1" aria-hidden="true" />
+                  <EmptyChatPersonaHero
+                    activePersona={personaState.activePersona}
+                    activeEmotions={personaState.activeEmotions}
+                    greetings={personaState.activeGreetings}
+                    isGeneratingGreetings={personaState.isGeneratingGreetings}
+                  />
                 ) : (
                   <ChatMessageList
                     messages={chat.messages}
@@ -361,6 +371,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
         emotions={personaState.emotions}
         activePersonaId={personaState.activePersonaId}
         isLoading={personaState.isLoading}
+        generatingGreetingPersonaId={personaState.generatingGreetingPersonaId}
         onCreatePersona={personaState.createPersona}
         onUpdatePersona={personaState.updatePersona}
         onSaveEmotionsForPersona={personaState.saveEmotionsForPersona}

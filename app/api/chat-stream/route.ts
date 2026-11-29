@@ -141,7 +141,7 @@ const renderDataTableDeclaration: FunctionDeclaration = {
 const renderMathCanvasDeclaration: FunctionDeclaration = {
   name: "render_math_canvas",
   description:
-    "Render an interactive, zoomable blank-paper 2D coordinate sheet / math graph / vector & matrix diagram in the chat UI. Call ONLY when the user asks about mathematics, calculation sciences, physics, chemistry, statistics, geometry, vectors, matrices, fractions layout, or quantitative topics needing a visual graph or spatial diagram.",
+    "Render an interactive, zoomable X-Y coordinate sheet / math graph / 3D geometry & surface plotter / angle-annotated polygon / chessboard & structured simulation board in the chat UI. Call whenever the user asks about mathematics, geometry, triangles/angles, 3D shapes or surfaces, physics, vectors, matrices, fractions layout, structured grids/chessboards, or spatial simulations.",
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -151,16 +151,24 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
       },
       subject: {
         type: Type.STRING,
-        description: "Academic subject (e.g. 'Mathematics', 'Algebra', 'Calculus', 'Linear Algebra', 'Physics', 'Geometry', 'Economics').",
+        description: "Academic subject (e.g. 'Mathematics', 'Geometry', '3D Geometry', 'Calculus', 'Linear Algebra', 'Physics', 'Simulation', 'Chess').",
       },
       gridMode: {
         type: Type.STRING,
         description:
-          "'invisible' for blank paper with hidden X-Y coordinate positioning (ideal for fractions, matrices, arithmetic steps, pure geometry), 'faint' for subtle dotted coordinate lines, or 'axes' for a full Cartesian X-Y coordinate plane with ticks and arrows.",
+          "'invisible' for blank paper with hidden X-Y coordinate positioning (ideal for fractions, matrices, pure 2D/3D geometry, chessboards, simulations), 'faint' for subtle dotted coordinate lines, or 'axes' for a full Cartesian X-Y coordinate plane with ticks and arrows.",
       },
       canvasHeight: {
         type: Type.STRING,
         description: "'compact', 'standard', or 'tall' depending on vertical space needed.",
+      },
+      backgroundColor: {
+        type: Type.STRING,
+        description: "Optional paper background color (any CSS color like '#FFFFFF', '#FAF9F5', 'rgb(...)').",
+      },
+      showAnnotationDots: {
+        type: Type.BOOLEAN,
+        description: "Default true: renders a crisp coordinate marker dot at each annotation's exact (x, y) point.",
       },
       xMin: {
         type: Type.NUMBER,
@@ -196,18 +204,26 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
       },
       functions: {
         type: Type.ARRAY,
-        description: "Mathematical functions y = f(x) to plot smoothly via Math.js.",
+        description: "Mathematical functions plotted via Math.js: Cartesian y=f(x), Parametric (x(t), y(t)), or Polar r(theta), with optional shaded area fill.",
         items: {
           type: Type.OBJECT,
           properties: {
+            kind: { type: Type.STRING, description: "'cartesian' (default), 'parametric', or 'polar'." },
             expr: {
               type: Type.STRING,
-              description: "Math.js expression in x, e.g. 'x^2 - 4', '2*x + 1', 'sin(x)', '1/x'.",
+              description: "Math.js expression in x (for cartesian), e.g. 'x^2 - 4', 'sin(x)', '1/x'.",
             },
+            xExpr: { type: Type.STRING, description: "Parametric x(t), e.g. '3*cos(t)'." },
+            yExpr: { type: Type.STRING, description: "Parametric y(t), e.g. '2*sin(t)'." },
+            rExpr: { type: Type.STRING, description: "Polar r(theta), e.g. '4*cos(3*theta)'." },
             xMin: { type: Type.NUMBER, description: "Optional start x." },
             xMax: { type: Type.NUMBER, description: "Optional end x." },
-            color: { type: Type.STRING, description: "Hex color e.g. '#0284C7', '#DC2626', '#059669'." },
+            tMin: { type: Type.NUMBER, description: "Optional start parameter t/theta." },
+            tMax: { type: Type.NUMBER, description: "Optional end parameter t/theta." },
+            color: { type: Type.STRING, description: "Any CSS color e.g. '#0284C7', '#DC2626', 'hsl(210, 90%, 50%)'." },
             dashed: { type: Type.BOOLEAN, description: "Optional dashed stroke." },
+            fillToY: { type: Type.NUMBER, description: "Shade area between curve and y = fillToY (e.g. 0)." },
+            fillColor: { type: Type.STRING, description: "Optional solid opaque area fill color (e.g. '#BAE6FD')." },
             label: { type: Type.STRING, description: "Optional equation label." },
           },
           required: ["expr", "color"],
@@ -215,13 +231,13 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
       },
       curves: {
         type: Type.ARRAY,
-        description: "Smooth spline curves or closed polygons defined by (x, y) control points.",
+        description: "Smooth spline curves or closed polygons defined by (x, y) vertices. Closed non-smooth polygons (smooth: false, closed: true) automatically show interior angle arcs and degree labels unless showAngles: false.",
         items: {
           type: Type.OBJECT,
           properties: {
             points: {
               type: Type.ARRAY,
-              description: "Ordered (x, y) points along the curve.",
+              description: "Ordered (x, y) points along the curve or polygon.",
               items: {
                 type: Type.OBJECT,
                 properties: {
@@ -231,12 +247,15 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
                 required: ["x", "y"],
               },
             },
-            smooth: { type: Type.BOOLEAN, description: "True for smooth curve, false for straight polyline." },
+            smooth: { type: Type.BOOLEAN, description: "True for smooth spline, false for straight polygon/polyline edges." },
             closed: { type: Type.BOOLEAN, description: "True to close polygon/shape." },
-            color: { type: Type.STRING, description: "Stroke hex color." },
-            fill: { type: Type.STRING, description: "Optional translucent fill e.g. 'rgba(2, 132, 199, 0.12)'." },
+            color: { type: Type.STRING, description: "Stroke CSS color." },
+            fill: { type: Type.STRING, description: "Any solid opaque CSS fill color e.g. '#38BDF8', '#FEF08A'." },
+            fillPattern: { type: Type.STRING, description: "'solid', 'hatched', 'dots', or 'crosshatch'." },
             dashed: { type: Type.BOOLEAN },
             arrowEnd: { type: Type.BOOLEAN },
+            showAngles: { type: Type.BOOLEAN, description: "Auto-draw interior angle arcs and degree labels at every vertex of a closed polygon." },
+            showVertices: { type: Type.BOOLEAN, description: "Render dots at polygon vertices." },
             label: { type: Type.STRING },
           },
           required: ["points", "color"],
@@ -264,21 +283,220 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
       },
       shapes: {
         type: Type.ARRAY,
-        description: "Circles or rectangles on the X-Y coordinate sheet.",
+        description: "Circles, rectangles, ellipses, polygons, or regular polygons on the X-Y coordinate sheet.",
         items: {
           type: Type.OBJECT,
           properties: {
-            type: { type: Type.STRING, description: "'circle' or 'rect'." },
-            x: { type: Type.NUMBER, description: "Center x for circle, or bottom-left x for rect." },
-            y: { type: Type.NUMBER, description: "Center y for circle, or bottom-left y for rect." },
-            r: { type: Type.NUMBER, description: "Radius in math units (for circle)." },
-            width: { type: Type.NUMBER, description: "Width in math units (for rect)." },
-            height: { type: Type.NUMBER, description: "Height in math units (for rect)." },
+            type: { type: Type.STRING, description: "'circle', 'rect', 'ellipse', 'polygon', or 'regularPolygon'." },
+            x: { type: Type.NUMBER, description: "Center x (circle/ellipse/regularPolygon) or bottom-left x (rect)." },
+            y: { type: Type.NUMBER, description: "Center y (circle/ellipse/regularPolygon) or bottom-left y (rect)." },
+            r: { type: Type.NUMBER, description: "Radius (for circle or regularPolygon)." },
+            rx: { type: Type.NUMBER, description: "X radius (for ellipse)." },
+            ry: { type: Type.NUMBER, description: "Y radius (for ellipse)." },
+            width: { type: Type.NUMBER, description: "Width (for rect)." },
+            height: { type: Type.NUMBER, description: "Height (for rect)." },
+            sides: { type: Type.NUMBER, description: "Number of sides (for regularPolygon, e.g. 5, 6, 8)." },
+            rotationDeg: { type: Type.NUMBER },
+            points: {
+              type: Type.ARRAY,
+              description: "Vertices for type: 'polygon'.",
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  x: { type: Type.NUMBER },
+                  y: { type: Type.NUMBER },
+                },
+                required: ["x", "y"],
+              },
+            },
             color: { type: Type.STRING },
             fill: { type: Type.STRING },
+            fillOpacity: { type: Type.NUMBER },
+            fillPattern: { type: Type.STRING, description: "'solid', 'hatched', 'dots', or 'crosshatch'." },
+            showAngles: { type: Type.BOOLEAN, description: "Show interior angle arcs and degrees on polygon/regularPolygon." },
             dashed: { type: Type.BOOLEAN },
           },
           required: ["type", "x", "y", "color"],
+        },
+      },
+      angles: {
+        type: Type.ARRAY,
+        description: "Explicit angle arcs with automatic degree calculation and optional shaded sector or 90-degree right-angle square.",
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            vertex: {
+              type: Type.OBJECT,
+              properties: { x: { type: Type.NUMBER }, y: { type: Type.NUMBER } },
+              required: ["x", "y"],
+            },
+            p1: {
+              type: Type.OBJECT,
+              description: "Point along first ray from vertex.",
+              properties: { x: { type: Type.NUMBER }, y: { type: Type.NUMBER } },
+              required: ["x", "y"],
+            },
+            p2: {
+              type: Type.OBJECT,
+              description: "Point along second ray from vertex.",
+              properties: { x: { type: Type.NUMBER }, y: { type: Type.NUMBER } },
+              required: ["x", "y"],
+            },
+            startAngleDeg: { type: Type.NUMBER, description: "Alternative to p1/p2: start angle in degrees." },
+            endAngleDeg: { type: Type.NUMBER, description: "Alternative to p1/p2: end angle in degrees." },
+            radius: { type: Type.NUMBER, description: "Arc radius in pixels (default ~26)." },
+            color: { type: Type.STRING },
+            fill: { type: Type.STRING },
+            fillOpacity: { type: Type.NUMBER },
+            label: { type: Type.STRING, description: "Optional symbol e.g. 'theta' or 'alpha'." },
+            showDegrees: { type: Type.BOOLEAN, description: "Default true: auto-renders exact calculated degrees." },
+            rightAngleSquare: { type: Type.BOOLEAN, description: "Force 90-degree square corner marker." },
+            reflex: { type: Type.BOOLEAN },
+          },
+          required: ["vertex", "color"],
+        },
+      },
+      boards: {
+        type: Type.ARRAY,
+        description: "Structured grids, simulation boards, matrices, or real chessboards (e.g. 8x8 chessboard with pieces & coordinates).",
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            x: { type: Type.NUMBER, description: "Bottom-left X." },
+            y: { type: Type.NUMBER, description: "Bottom-left Y." },
+            width: { type: Type.NUMBER },
+            height: { type: Type.NUMBER },
+            rows: { type: Type.NUMBER },
+            cols: { type: Type.NUMBER },
+            style: { type: Type.STRING, description: "'checkerboard', 'grid', or 'matrix'." },
+            preset: { type: Type.STRING, description: "'chessboard' (empty 8x8 with coordinates) or 'chess_start' (full initial 32 chess pieces)." },
+            lightColor: { type: Type.STRING },
+            darkColor: { type: Type.STRING },
+            borderColor: { type: Type.STRING },
+            showCoordinates: { type: Type.BOOLEAN },
+            cells: {
+              type: Type.ARRAY,
+              description: "Optional custom colored cells, labels, or chess pieces ('K','Q','R','B','N','P' white; 'k','q','r','b','n','p' black) at (row 0..rows-1 from top, col 0..cols-1 from left).",
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  row: { type: Type.NUMBER },
+                  col: { type: Type.NUMBER },
+                  fill: { type: Type.STRING },
+                  text: { type: Type.STRING },
+                  textColor: { type: Type.STRING },
+                  piece: { type: Type.STRING },
+                  highlight: { type: Type.STRING },
+                },
+                required: ["row", "col"],
+              },
+            },
+          },
+          required: ["x", "y", "width", "height", "rows", "cols"],
+        },
+      },
+      scene3d: {
+        type: Type.OBJECT,
+        description: "Interactive 3D mathematical geometry, solids, 3D parametric curves, 3D surfaces z=f(x,y), and 3D vectors computed via Math.js linear algebra.",
+        properties: {
+          azimuthDeg: { type: Type.NUMBER, description: "Horizontal camera orbit angle in degrees (default 36)." },
+          elevationDeg: { type: Type.NUMBER, description: "Vertical camera tilt angle in degrees (default 24)." },
+          perspective: { type: Type.NUMBER, description: "Perspective factor 0..0.3 (default 0.08)." },
+          showAxes: { type: Type.BOOLEAN, description: "Render 3D X, Y, Z axes (default true)." },
+          axisLength: { type: Type.NUMBER },
+          centerX: { type: Type.NUMBER },
+          centerY: { type: Type.NUMBER },
+          scale: { type: Type.NUMBER },
+          solids: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                kind: { type: Type.STRING, description: "'cube', 'cuboid', 'pyramid', 'prism', 'cone', 'cylinder', 'sphere', 'tetrahedron', 'octahedron', or 'polyhedron'." },
+                x: { type: Type.NUMBER },
+                y: { type: Type.NUMBER },
+                z: { type: Type.NUMBER },
+                size: { type: Type.NUMBER },
+                dx: { type: Type.NUMBER },
+                dy: { type: Type.NUMBER },
+                dz: { type: Type.NUMBER },
+                radius: { type: Type.NUMBER },
+                height: { type: Type.NUMBER },
+                sides: { type: Type.NUMBER },
+                color: { type: Type.STRING },
+                fill: { type: Type.STRING },
+                opacity: { type: Type.NUMBER },
+                wireframe: { type: Type.BOOLEAN },
+                showHiddenEdges: { type: Type.BOOLEAN },
+                showVertices: { type: Type.BOOLEAN },
+                label: { type: Type.STRING },
+              },
+              required: ["kind", "color"],
+            },
+          },
+          lines3d: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                from: { type: Type.ARRAY, items: { type: Type.NUMBER } },
+                to: { type: Type.ARRAY, items: { type: Type.NUMBER } },
+                color: { type: Type.STRING },
+                dashed: { type: Type.BOOLEAN },
+                arrowEnd: { type: Type.BOOLEAN },
+                label: { type: Type.STRING },
+              },
+              required: ["from", "to", "color"],
+            },
+          },
+          curves3d: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                xExpr: { type: Type.STRING },
+                yExpr: { type: Type.STRING },
+                zExpr: { type: Type.STRING },
+                tMin: { type: Type.NUMBER },
+                tMax: { type: Type.NUMBER },
+                color: { type: Type.STRING },
+                label: { type: Type.STRING },
+              },
+              required: ["xExpr", "yExpr", "zExpr", "tMin", "tMax", "color"],
+            },
+          },
+          surfaces3d: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                zExpr: { type: Type.STRING, description: "Math.js z = f(x, y), e.g. '0.25*(x^2 - y^2)' or '2*sin(x)*cos(y)'." },
+                xMin: { type: Type.NUMBER },
+                xMax: { type: Type.NUMBER },
+                yMin: { type: Type.NUMBER },
+                yMax: { type: Type.NUMBER },
+                steps: { type: Type.NUMBER },
+                color: { type: Type.STRING },
+                fill: { type: Type.STRING },
+                opacity: { type: Type.NUMBER },
+              },
+              required: ["zExpr", "xMin", "xMax", "yMin", "yMax", "color"],
+            },
+          },
+          points3d: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                x: { type: Type.NUMBER },
+                y: { type: Type.NUMBER },
+                z: { type: Type.NUMBER },
+                color: { type: Type.STRING },
+                label: { type: Type.STRING },
+              },
+              required: ["x", "y", "z", "color"],
+            },
+          },
         },
       },
       points: {
@@ -299,7 +517,7 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
       annotations: {
         type: Type.ARRAY,
         description:
-          "Text, numbers, fractions, matrices, or equations placed at exact (x, y) positions. Use isLatex: true for KaTeX formatting like '\\\\frac{3}{4}' or '\\\\begin{bmatrix} 1 & 2 \\\\\\\\ 3 & 4 \\\\end{bmatrix}'.",
+          "Text, numbers, fractions, matrices, or equations placed at exact (x, y) positions (with an automatic coordinate anchor marker dot by default; set showAnchorDot: false to hide it). Use isLatex: true for KaTeX formatting.",
         items: {
           type: Type.OBJECT,
           properties: {
@@ -311,6 +529,8 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
             fontSize: { type: Type.STRING, description: "'sm', 'md', or 'lg'." },
             align: { type: Type.STRING, description: "'center', 'left', or 'right'." },
             background: { type: Type.BOOLEAN },
+            showAnchorDot: { type: Type.BOOLEAN, description: "Default true: show dot marking exact (x, y) coordinate." },
+            dotColor: { type: Type.STRING },
           },
           required: ["x", "y", "content", "color"],
         },
@@ -494,11 +714,15 @@ export async function POST(req: NextRequest) {
   - Ensure every row's \`values\` array matches the exact length and order of \`columns\`, with concise, readable cell text (never include emojis).
   - After calling \`render_data_table\`, do NOT repeat or duplicate the exact same table again as Markdown text—provide a brief, helpful explanation or key comparison insight around the card instead.
 - INTERACTIVE COORDINATE CANVAS / MATH SHEET (\`render_math_canvas\`):
-  - ONLY call \`render_math_canvas\` when the question involves **mathematics, calculation sciences, physics, chemistry, statistics, geometry, vectors, matrices, fractions layout, or quantitative sciences** that genuinely benefit from a visual graph or coordinate diagram. NEVER call it for casual chat, greetings, history, language, or general Q&A.
+  - Call \`render_math_canvas\` whenever the question involves **mathematics, geometry, triangles/polygons with angles, 3D solids/surfaces/curves, physics, chemistry, statistics, vectors, matrices, fractions layout, or structured grid/board simulations (such as a chessboard)**.
   - Choose \`gridMode\` deliberately:
-    - Use \`"axes"\` for Cartesian graphs, plotted curves (\`functions\` using Math.js expressions like \`x^2 - 4\`), vectors (\`lines\` with \`arrowEnd: true\`), or physics/economics curves.
-    - Use \`"invisible"\` for blank-paper spatial layouts controlled by hidden X-Y coordinates (e.g. stacked fractions, long division, matrix operations, vector components, geometric proofs without axes).
-  - Use \`annotations\` with \`isLatex: true\` to place fractions (\`\\\\frac{a}{b}\`), matrices (\`\\\\begin{bmatrix} ... \\\\end{bmatrix}\`), vectors (\`\\\\vec{v}\`), and labeled numbers cleanly at exact \`(x, y)\` coordinates. Use distinct clear colors (\`#0284C7\`, \`#DC2626\`, \`#059669\`, \`#D97706\`, \`#7C3AED\`, \`#1F1E1D\`) and adjust \`xMin\`, \`xMax\`, \`yMin\`, \`yMax\`, \`xStep\`, \`yStep\`, and \`canvasHeight\` (\`"compact"\` / \`"standard"\` / \`"tall"\`) so every element has comfortable spacing without overlapping.
+    - Use \`"axes"\` for Cartesian graphs, plotted curves (\`functions\`: Cartesian \`y=f(x)\`, parametric, or polar + optional \`fillToY\` area shading), or vectors.
+    - Use \`"invisible"\` for blank-paper spatial layouts controlled by hidden X-Y coordinates (e.g. stacked fractions, matrices, 2D/3D geometry, triangles with angle arcs, chessboards via \`boards\`, or simulations).
+  - Key capabilities to leverage actively:
+    - **Triangles & Polygons with Angle Arcs**: When drawing triangles or polygons via \`curves\` (\`closed: true, smooth: false\`) or \`shapes\` (\`type: "polygon"\` / \`"regularPolygon"\`), \`showAngles: true\` automatically draws circular angle arcs, right-angle squares, and exact degree readouts (\`°\`) at every corner! Use \`angles\` for custom angles between intersecting rays.
+    - **True 3D Math Geometry (\`scene3d\`)**: For 3D shapes (\`cube\`, \`cuboid\`, \`pyramid\`, \`prism\`, \`cone\`, \`cylinder\`, \`sphere\`, \`tetrahedron\`, \`octahedron\`, \`polyhedron\`), 3D curves (\`curves3d\`), 3D surfaces \`z = f(x, y)\` (\`surfaces3d\`), and 3D vectors (\`lines3d\`), populate \`scene3d\` so the canvas renders real Math.js 3D-projected shaded solids with hidden dashed edges and interactive 3D rotation!
+    - **Structured Grids & Chessboards (\`boards\`)**: For chessboards (\`preset: "chess_start"\` or \`"chessboard"\` with \`8x8\` rows/cols) or custom grid/matrix simulations, use \`boards\` with arbitrary cell colors and piece tokens.
+    - **Coordinate Anchor Dots & Solid Direct Colors**: \`annotations\` automatically display a crisp coordinate marker dot at their exact \`(x, y)\` position (set \`showAnchorDot: false\` only when unneeded), and every element accepts any solid opaque CSS color (\`#hex\`, \`rgb(...)\`, \`hsl(...)\`, named colors—never use translucent alpha).
 - NATURAL READABILITY & FORMATTING:
   - Write in clear, natural, human-friendly language. Avoid cluttering responses with horizontal divider lines (\`---\`), excessive nested \`###\`/\`####\` symbols, or raw computer-code syntax in normal explanations.
   - Only use fenced code blocks (\`\`\`) when the user specifically asks for programming code.
@@ -524,12 +748,16 @@ export async function POST(req: NextRequest) {
   - ทุกครั้งที่มีการเปรียบเทียบข้อมูลตั้งแต่ 2 รายการขึ้นไป (เช่น เปรียบเทียบสูตร แนวคิด ข้อดี-ข้อเสีย สเปก ข้อมูลสถิติ) หรือจัดโครงสร้างข้อมูลแบบ Object/List หรือข้อมูลก้อนยาวๆ ให้ **เรียกใช้เครื่องมือ \`render_data_table\` โดยอัตโนมัติ** เพื่อส่งออกการ์ดตารางลงในแชท
   - ตรวจสอบให้ \`values\` ในทุกแถวมีจำนวนและลำดับตรงกับ \`columns\` เสมอ ข้อความในแต่ละช่องกระชับ อ่านง่าย และห้ามมีอีโมจิ
   - เมื่อเรียกใช้ \`render_data_table\` แล้ว **ห้ามเขียนตาราง Markdown ซ้ำข้อมูลชุดเดียวกันอีก** ให้สรุปประเด็นสำคัญหรือคำอธิบายประกอบสั้นๆ รอบการ์ดตารางแทน
-- การ์ดกระดาษพิกัด X-Y และจำลองกราฟ/สมการ (\`render_math_canvas\`):
-  - **เรียกใช้เฉพาะเมื่อเป็นวิชาคณิตศาสตร์ ฟิสิกส์ เคมี สถิติ วิศวกรรม เศรษฐศาสตร์ หรือศาสตร์การคำนวณที่ต้องใช้กราฟ เส้นโค้ง เวกเตอร์ เมทริกซ์ เศษส่วน หรือภาพจำลองเชิงพิกัดเท่านั้น** (ห้ามเรียกใช้ในการสนทนาทั่วไป ภาษา ประวัติศาสตร์ หรือคำถามที่ไม่ใช่สายคำนวณ/จำลองค่า)
+- การ์ดกระดาษพิกัด X-Y และจำลองกราฟ/เรขาคณิต 3D/ตารางจำลอง (\`render_math_canvas\`):
+  - เรียกใช้เมื่อเป็นโจทย์หรือคำขอเกี่ยวกับ **คณิตศาสตร์ เรขาคณิต (รูปสามเหลี่ยม/หลายเหลี่ยมพร้อมมุมประกอบ) ทรงเรขาคณิตหรือพื้นผิว 3D ฟิสิกส์ เคมี สถิติ เวกเตอร์ เมทริกซ์ เศษส่วน หรือตารางจำลองจริงจัง (เช่น กระดานหมากรุก ตารางเมทริกซ์)**
   - เลือก \`gridMode\` ให้เหมาะกับเนื้อหา:
-    - \`"axes"\`: มีแกน X-Y พร้อมตัวเลขและเส้นกริด สำหรับพล็อตกราฟสมการ (\`functions\` เช่น \`x^2 - 4\`, \`sin(x)\`), เส้นโค้ง (\`curves\`), เวกเตอร์ (\`lines\` ที่มี \`arrowEnd: true\`), หรือกราฟฟิกส์/จุดตัด
-    - \`"invisible"\`: กระดาษขาวว่างที่มีพิกัด X-Y ล่องหนคอยจัดวางตำแหน่งตัวอักษร ตัวเลข เศษส่วน เมทริกซ์ และเส้นลากเชื่อมต่างๆ (เหมาะกับการแสดงวิธีทำเศษส่วน เมทริกซ์ การแยกตัวประกอบ หรือเรขาคณิตที่ไม่ต้องโชว์แกน)
-  - วางข้อความ เลข เศษส่วน หรือเมทริกซ์ผ่าน \`annotations\` โดยตั้ง \`isLatex: true\` เมื่อเป็นนิพจน์คณิต (เช่น \`\\\\frac{3}{4}\`, \`\\\\begin{bmatrix} 1 & 2 \\\\\\\\ 3 & 4 \\\\end{bmatrix}\`, \`\\\\vec{v}\`) เลือกใช้สีที่อ่านง่ายชัดเจน (\`#0284C7\`, \`#DC2626\`, \`#059669\`, \`#D97706\`, \`#7C3AED\`, \`#1F1E1D\`) และกำหนดขอบเขต \`xMin\`, \`xMax\`, \`yMin\`, \`yMax\`, \`xStep\`, \`yStep\` รวมถึง \`canvasHeight\` (\`"compact"\` / \`"standard"\` / \`"tall"\`) ให้พอดีไม่ซ้อนทับกัน
+    - \`"axes"\`: มีแกน X-Y พร้อมตัวเลขและเส้นกริด สำหรับพล็อตกราฟสมการ (\`functions\` รองรับทั้ง \`cartesian\`, \`parametric\`, \`polar\` และการแรเงาใต้กราฟ \`fillToY\`), เวกเตอร์ หรือจุดตัด
+    - \`"invisible"\`: กระดาษขาวว่างที่มีพิกัด X-Y ล่องหนคอยจัดวางตำแหน่งตัวอักษร เศษส่วน เมทริกซ์ รูปทรงเรขาคณิต 2D/3D หรือกระดานหมากรุก (\`boards\`)
+  - ความสามารถสำคัญที่ควรใช้ให้ครบถ้วน:
+    - **เส้นโค้งมุมและบอกองศาอัตโนมัติ**: เมื่อวาดสามเหลี่ยมหรือรูปหลายเหลี่ยมด้วย \`curves\` (\`closed: true, smooth: false\`) หรือ \`shapes\` (\`polygon\` / \`regularPolygon\`) ให้ตั้ง \`showAngles: true\` เพื่อวาดเส้นโค้งตรงมุม สัญลักษณ์มุมฉาก และตัวเลขบอกองศา (\`°\`) ให้อัตโนมัติ หรือใช้ \`angles\` เพื่อระบุมุมประกอบ/มุมระหว่างเส้นได้โดยตรง
+    - **ทรง 3D คณิตศาสตร์จริงด้วย Math.js (\`scene3d\`)**: เมื่อต้องวาดทรง 3 มิติ (\`cube\`, \`cuboid\`, \`pyramid\`, \`prism\`, \`cone\`, \`cylinder\`, \`sphere\`, \`tetrahedron\`, \`octahedron\`, \`polyhedron\`), เส้นโค้ง 3D (\`curves3d\`), พื้นผิวสมการ \`z = f(x,y)\` (\`surfaces3d\`) หรือเวกเตอร์ 3D (\`lines3d\`) ให้ส่งใน \`scene3d\` เพื่อให้ผู้ใช้หมุนดูทรง 3D แบบอินเทอร์แอคทีฟได้ทันที
+    - **กระดานจำลองจริงจัง เช่น หมากรุก (\`boards\`)**: เมื่อต้องวาดกระดานหมากรุก 8x8 (\`preset: "chess_start"\` หรือ \`"chessboard"\`) หรือตารางจำลอง/กริดระบายสีช่อง ใช้ \`boards\` พร้อมกำหนดสีช่องและตัวหมากได้ทันที
+    - **จุดมาร์กพิกัดบนตัวอักษร & สีทึบตรงๆ**: \`annotations\` จะมีจุดมาร์กตำแหน่ง \`(x, y)\` ให้อัตโนมัติ (ตั้ง \`showAnchorDot: false\` ได้เมื่อไม่ต้องการ) และสามารถกำหนดสี CSS ทึบตรงๆ ได้ทุกสีทั้ง \`fill\`, \`color\`, \`fillPattern\` โดยไม่ต้องใช้สีโปร่งใส
 - การเขียนข้อความให้อ่านเป็นธรรมชาติ (ห้ามใช้สัญลักษณ์รกรุงรัง):
   - เขียนคำอธิบายเป็นภาษาคนอ่านง่าย เป็นธรรมชาติ หลีกเลี่ยงการใช้เส้นคั่น \`---\` หรือหัวข้อ \`###\` / \`####\` พร่ำเพรื่อ และห้ามใส่บล็อกโค้ด (\`\`\`) ในคำอธิบายทั่วไปที่ไม่ใช่โค้ดโปรแกรม
   - สำหรับเศษส่วนหรือสูตรคณิตในข้อความ ให้เขียนแบบอ่านง่าย (เช่น \`2/3\`, \`×\`, \`÷\`) หรือครอบสมการให้ถูกต้องด้วย \`$...$\` / \`$$...$$\` เสมอ ห้ามปล่อยคำสั่งดิบอย่าง \`\\frac\` หลุดออกมานอกเครื่องหมายสมการเด็ดขาด
@@ -863,7 +1091,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                     response: {
                       ok: false,
                       error:
-                        "Invalid canvas data: include at least one function, curve, line, shape, point, or annotation.",
+                        "Invalid canvas data: include at least one function, curve, line, shape, angle, board, scene3d, point, or annotation.",
                     },
                   },
                 };

@@ -17,6 +17,7 @@ import {
   Trash2,
   MessageCircle,
   GraduationCap,
+  Loader2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useLanguage } from "@/lib/language-context";
@@ -39,6 +40,7 @@ interface HeaderProps {
   personas: AiPersona[];
   activePersonaId: string;
   activePersona: AiPersona | null;
+  isGeneratingGreetings?: boolean;
   onSelectPersona: (personaId: string) => Promise<void>;
   savedChats: SavedChatSession[];
   activeChatId: string | null;
@@ -59,6 +61,7 @@ export function Header({
   personas,
   activePersonaId,
   activePersona,
+  isGeneratingGreetings = false,
   onSelectPersona,
   savedChats,
   activeChatId,
@@ -311,6 +314,16 @@ export function Header({
                   sizeClass="w-7 h-7"
                 />
                 <span className="truncate font-medium">{activePersonaLabel}</span>
+                {isGeneratingGreetings && (
+                  <Loader2
+                    className="w-3.5 h-3.5 animate-spin text-[#6B6A65] shrink-0"
+                    aria-label={
+                      language === "en"
+                        ? "Preparing greetings"
+                        : "กำลังสร้างคำทักทาย"
+                    }
+                  />
+                )}
                 <span className="text-[#CFCBC2] shrink-0" aria-hidden="true">
                   |
                 </span>
