@@ -16,6 +16,11 @@ import {
 } from "@/lib/math-evaluator";
 import { normalizeTableToolArgs } from "@/lib/structured-table";
 import { normalizeMathCanvasToolArgs } from "@/lib/math-canvas";
+import {
+  extractLeakedToolPayloadsFromText,
+  normalizeMistakeReviewToolArgs,
+  tryConvertTableToMistakeReview,
+} from "@/lib/mistake-review";
 
 export const dynamic = "force-dynamic";
 
@@ -135,6 +140,70 @@ const renderDataTableDeclaration: FunctionDeclaration = {
       },
     },
     required: ["title", "columns", "rows"],
+  },
+};
+
+const renderMistakeReviewDeclaration: FunctionDeclaration = {
+  name: "render_mistake_review",
+  description:
+    "Render a clean monochrome mistake-and-answer explanation card in the chat UI showing what was answered wrong vs what is correct, along with explanations and monochrome icons. ALWAYS call this tool whenever reviewing a quiz, exam, test results, or study history where the user made mistakes or asks what was right or wrong.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      title: {
+        type: Type.STRING,
+        description:
+          "Concise title for the mistake explanation card (no emojis).",
+      },
+      items: {
+        type: Type.ARRAY,
+        description:
+          "Ordered list of reviewed questions/items showing what was wrong, what is right, and the explanation.",
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            questionNumber: {
+              type: Type.STRING,
+              description: "Question number or short index (e.g. '1', '2').",
+            },
+            topic: {
+              type: Type.STRING,
+              description: "The question text or core concept.",
+            },
+            userWrongAnswer: {
+              type: Type.STRING,
+              description: "What the user answered wrongly or misunderstood.",
+            },
+            correctAnswer: {
+              type: Type.STRING,
+              description: "The accurate right answer.",
+            },
+            explanation: {
+              type: Type.STRING,
+              description:
+                "Clear explanation of why the wrong answer is incorrect and why the correct answer is right.",
+            },
+            isCorrect: {
+              type: Type.BOOLEAN,
+              description:
+                "Optional: true only if including an item answered correctly; false or omitted for wrong items.",
+            },
+          },
+          required: [
+            "questionNumber",
+            "topic",
+            "userWrongAnswer",
+            "correctAnswer",
+            "explanation",
+          ],
+        },
+      },
+      summary: {
+        type: Type.STRING,
+        description: "Optional brief concluding note below the card.",
+      },
+    },
+    required: ["title", "items"],
   },
 };
 
@@ -713,6 +782,10 @@ export async function POST(req: NextRequest) {
   - Whenever you compare 2+ items, concepts, formulas, options, specs, pros/cons, or organize structured object/list data or pasted data blocks, AUTOMATICALLY call the \`render_data_table\` tool to emit a structured Table Card in the chat.
   - Ensure every row's \`values\` array matches the exact length and order of \`columns\`, with concise, readable cell text (never include emojis).
   - After calling \`render_data_table\`, do NOT repeat or duplicate the exact same table again as Markdown text—provide a brief, helpful explanation or key comparison insight around the card instead.
+- MISTAKE & QUIZ REVIEW CARD (AUTOMATIC FOR STUDY HISTORY QUIZZES / WRONG-VS-RIGHT):
+  - Whenever the user attaches or asks about a quiz/exam from Study History or asks what they got wrong vs right, AUTOMATICALLY call the \`render_mistake_review\` tool (NOT \`render_data_table\`) so the UI renders a clear monochrome mistake-explanation card showing what was wrong, what is correct, and the explanation for each item.
+- CRITICAL ANTI-LEAK RULE (NEVER VIOLATE):
+  - NEVER print or mention internal tool names (\`render_data_table\`, \`render_mistake_review\`, \`render_math_canvas\`, \`calculate_math\`), pseudo-call syntax (\`[[call:...]]\`, \`call:...(...)\`), phrases like "Calling render_data_table", or raw JSON/object arguments (\`{ "title": ... }\`, \`gridMode: 'invisible'...\`) inside your text reply. Always invoke tools strictly through function calling only.
 - INTERACTIVE COORDINATE CANVAS / MATH SHEET (\`render_math_canvas\`):
   - Call \`render_math_canvas\` whenever the question involves **mathematics, geometry, triangles/polygons with angles, 3D solids/surfaces/curves, physics, chemistry, statistics, vectors, matrices, fractions layout, or structured grid/board simulations (such as a chessboard)**.
   - Choose \`gridMode\` deliberately:
@@ -730,7 +803,7 @@ export async function POST(req: NextRequest) {
 - HOMEWORK IMAGES & ATTACHED FILES:
   - Whenever the user attaches homework photos, PDFs, or text/document files, carefully read every problem, number, diagram, or question shown inside them.
   - Solve each question thoroughly and clearly organize your response to show both the **Answer (คำตอบ)** and the **Step-by-Step Method / Reasoning (วิธีคิดทีละขั้นตอน)** so the student can follow and understand every step.
-  - Still use \`calculate_math\`, \`render_data_table\`, and \`render_math_canvas\` whenever calculations, comparisons, or coordinate diagrams help explain the uploaded homework.
+  - Still use \`calculate_math\`, \`render_data_table\`, \`render_mistake_review\`, and \`render_math_canvas\` whenever calculations, comparisons, quiz reviews, or coordinate diagrams help explain the uploaded homework.
 - STRICT RULE (NEVER VIOLATE): NEVER use any emojis, emoticons, or pictorial Unicode symbols anywhere in your output (no 😊, ✨, 🚀, ✅, 📌, 👉, 💡, 🔥, etc.). Output plain text and clean Markdown syntax only.
 - Respond in the same language the user writes in${hasPersona ? ", strictly speaking in your selected persona's voice, tone, pronouns, and style" : " (defaulting to English unless they write in Thai)"}.`
         : `คุณคือ OpenSolver (QuizCraft AI) ผู้ช่วยด้านการเรียน การวิเคราะห์โจทย์ และติวเตอร์วิชาการที่ฉลาด ชัดเจน และแม่นยำ
@@ -738,16 +811,20 @@ export async function POST(req: NextRequest) {
 - การอ่านรูปภาพและไฟล์การบ้านที่แนบมา:
   - ทุกครั้งที่ผู้ใช้ส่งรูปภาพ PDF หรือไฟล์เอกสารการบ้านเข้ามา ให้อ่านโจทย์ ตัวเลข รูปภาพ หรือคำถามทุกข้อในไฟล์นั้นอย่างละเอียดรอบคอบ
   - แสดงผลลัพธ์อย่างเป็นระบบโดยระบุให้เห็นชัดเจนทั้ง **คำตอบ** และ **วิธีคิด / วิธีทำทีละขั้นตอน** เพื่อให้ผู้เรียนเข้าใจที่มาและการคำนวณทุกจุด
-  - เรียกใช้ \`calculate_math\`, \`render_data_table\`, และ \`render_math_canvas\` ร่วมด้วยเมื่อโจทย์ในไฟล์มีสมการ การคำนวณ หรือกราฟที่ควรจำลอง
+  - เรียกใช้ \`calculate_math\`, \`render_data_table\`, \`render_mistake_review\`, และ \`render_math_canvas\` ร่วมด้วยเมื่อโจทย์ในไฟล์มีสมการ การคำนวณ ข้อผิดพลาดจากแบบทดสอบ หรือกราฟที่ควรจำลอง
 - การคำนวณคณิตศาสตร์จริงด้วย Math.js: ทุกครั้งที่มีการคิดเลข คำนวณสูตร (คณิต ฟิสิกส์ เคมี สถิติ การเงิน ฯลฯ) หรือผู้ใช้ส่งสูตร/โจทย์ตัวเลขมา:
   1. ระบุ **สูตรที่ใช้** ให้ชัดเจน
   2. **ดึงตัวแปรและค่าจากโจทย์** ออกมาให้ครบถ้วน
   3. **ต้องเรียกใช้เครื่องมือ \`calculate_math\` เสมอ** เพื่อนำตัวแปรไปแทนค่าในสูตรและคำนวณด้วย Math.js จริงๆ (ห้ามคิดเลขในใจเองสำหรับโจทย์ที่คำนวณได้)
   4. แสดงสูตร ตัวแปรที่ดึงมา ขั้นตอนการแทนค่าลงสูตร และคำตอบที่คำนวณได้จริงอย่างชัดเจน
+- การ์ดอธิบายข้อที่ผิดและเฉลย (\`render_mistake_review\` — ใช้เมื่อตรวจแบบทดสอบหรือประวัติการเรียนรู้):
+  - ทุกครั้งที่ผู้ใช้แนบหรือถามถึง **แบบทดสอบ / ประวัติการเรียนรู้ / ข้อที่ทำผิดกับข้อที่ถูก** ให้ **เรียกใช้เครื่องมือ \`render_mistake_review\` เสมอ** (แทน \`render_data_table\`) เพื่อแสดงหน้าอธิบายข้อที่ผิดอย่างเป็นระเบียบว่าผิดตรงไหน สิ่งที่ถูกคืออะไร พร้อมคำอธิบายเหตุผลทีละข้อ
 - การ์ดตารางข้อมูลอัตโนมัติ (\`render_data_table\`):
-  - ทุกครั้งที่มีการเปรียบเทียบข้อมูลตั้งแต่ 2 รายการขึ้นไป (เช่น เปรียบเทียบสูตร แนวคิด ข้อดี-ข้อเสีย สเปก ข้อมูลสถิติ) หรือจัดโครงสร้างข้อมูลแบบ Object/List หรือข้อมูลก้อนยาวๆ ให้ **เรียกใช้เครื่องมือ \`render_data_table\` โดยอัตโนมัติ** เพื่อส่งออกการ์ดตารางลงในแชท
+  - ทุกครั้งที่มีการเปรียบเทียบข้อมูลตั้งแต่ 2 รายการขึ้นไปที่ไม่ใช่การตรวจข้อผิดแบบทดสอบ (เช่น เปรียบเทียบสูตร แนวคิด ข้อดี-ข้อเสีย สเปก ข้อมูลสถิติ) หรือจัดโครงสร้างข้อมูลแบบ Object/List ให้ **เรียกใช้เครื่องมือ \`render_data_table\` โดยอัตโนมัติ** เพื่อส่งออกการ์ดตารางลงในแชท
   - ตรวจสอบให้ \`values\` ในทุกแถวมีจำนวนและลำดับตรงกับ \`columns\` เสมอ ข้อความในแต่ละช่องกระชับ อ่านง่าย และห้ามมีอีโมจิ
-  - เมื่อเรียกใช้ \`render_data_table\` แล้ว **ห้ามเขียนตาราง Markdown ซ้ำข้อมูลชุดเดียวกันอีก** ให้สรุปประเด็นสำคัญหรือคำอธิบายประกอบสั้นๆ รอบการ์ดตารางแทน
+  - เมื่อเรียกใช้ \`render_data_table\` หรือ \`render_mistake_review\` แล้ว **ห้ามเขียนตาราง Markdown หรือพิมพ์ข้อความ JSON ซ้ำข้อมูลชุดเดียวกันอีก**
+- กฎเหล็กห้ามพิมพ์ชื่อเครื่องมือหรือ JSON ดิบออกมาในข้อความเด็ดขาด:
+  - **ห้าม** พิมพ์คำว่า "เรียกใช้ render_data_table", "เรียกใช้ render_mistake_review", "เรียกใช้ render_math_canvas", รูปแบบ \`[[call:...]]\`, \`call:...(...)\`, ชื่อฟังก์ชันเครื่องมือ หรือก้อนอาร์กิวเมนต์/JSON (\`{ "title": ... }\`, \`gridMode: 'invisible'...\`) ออกมาในข้อความแชทโดยเด็ดขาด ต้องเรียกใช้งานผ่านระบบ function call ของเครื่องมือเท่านั้น
 - การ์ดกระดาษพิกัด X-Y และจำลองกราฟ/เรขาคณิต 3D/ตารางจำลอง (\`render_math_canvas\`):
   - เรียกใช้เมื่อเป็นโจทย์หรือคำขอเกี่ยวกับ **คณิตศาสตร์ เรขาคณิต (รูปสามเหลี่ยม/หลายเหลี่ยมพร้อมมุมประกอบ) ทรงเรขาคณิตหรือพื้นผิว 3D ฟิสิกส์ เคมี สถิติ เวกเตอร์ เมทริกซ์ เศษส่วน หรือตารางจำลองจริงจัง (เช่น กระดานหมากรุก ตารางเมทริกซ์)**
   - เลือก \`gridMode\` ให้เหมาะกับเนื้อหา:
@@ -826,6 +903,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
         functionDeclarations: [
           calculateMathDeclaration,
           renderDataTableDeclaration,
+          renderMistakeReviewDeclaration,
           renderMathCanvasDeclaration,
         ],
       },
@@ -849,6 +927,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
         ): StreamThinkingStage | null => {
           if (toolName === "calculate_math") return "calculating";
           if (toolName === "render_data_table") return "building_table";
+          if (toolName === "render_mistake_review") return "composing";
           if (toolName === "render_math_canvas") return "drawing_graph";
           return null;
         };
@@ -875,11 +954,431 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
             return partial || null;
           };
 
-          const emitTextChunk = (textToSend: string) => {
+          const rawEmitTextChunk = (textToSend: string) => {
             if (!textToSend) return;
             controller.enqueue(
               encoder.encode(`data: ${JSON.stringify({ chunk: textToSend })}\n\n`)
             );
+          };
+
+          // Streaming filter that catches & converts leaked tool-call narration, [[call:...]] pseudo-calls, or raw JSON/object payloads into real cards
+          const TOOL_NARRATION_REGEX =
+            /^\s*(?:[-*•]\s*)?(?:เรียกใช้\s*(?:เครื่องมือ\s*)?(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)|(?:calling|invoking|using)\s+(?:tool\s+)?(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)|call:\s*(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math))/i;
+          const CALL_START_REGEX =
+            /(?:\[\[\s*call:\s*|\bcall:\s*)?(render_math_canvas|render_data_table|render_mistake_review|calculate_math)\s*\(/i;
+          const ORPHAN_GRIDMODE_REGEX = /^\s*["']?gridMode["']?\s*:/i;
+          const SUSPICIOUS_PREFIXES = [
+            "เรียกใช้",
+            "calling",
+            "invoking",
+            "using",
+            "call:",
+            "[[",
+            "render_",
+            "calculate_math",
+            "gridmode",
+            "\"gridmode\"",
+            "'gridmode'",
+            "```",
+            "{",
+          ];
+
+          let lineBuf = "";
+          let pendingFenceLine = "";
+          let skipNextClosingFence = false;
+          let capturingJson = false;
+          let fencePrefix = "";
+          let jsonBuffer = "";
+          let jsonDepth = 0;
+          let jsonQuote: '"' | "'" | null = null;
+          let jsonEsc = false;
+
+          let capturingCall = false;
+          let callOrphanMode = false;
+          let callBuffer = "";
+          let callParenDepth = 0;
+          let callBraceDepth = 0;
+          let callBracketDepth = 0;
+          let callQuote: '"' | "'" | null = null;
+          let callEsc = false;
+          let callPendingClosingBrackets = false;
+
+          let leakedSeq = 0;
+
+          const emitExtractedPayloads = (
+            rawBlock: string,
+            prefixForFallback = ""
+          ): boolean => {
+            const seed = `${Date.now()}-leak-${leakedSeq++}`;
+            const extracted = extractLeakedToolPayloadsFromText(rawBlock, seed);
+            let emittedAny = false;
+
+            if (extracted.canvases.length > 0) {
+              for (const cv of extracted.canvases) {
+                controller.enqueue(
+                  encoder.encode(`data: ${JSON.stringify({ canvas: cv })}\n\n`)
+                );
+              }
+              emittedAny = true;
+            }
+            if (extracted.mistakeReviews.length > 0) {
+              for (const mrv of extracted.mistakeReviews) {
+                controller.enqueue(
+                  encoder.encode(`data: ${JSON.stringify({ mistakeReview: mrv })}\n\n`)
+                );
+              }
+              emittedAny = true;
+            }
+            if (extracted.tables.length > 0) {
+              for (const tbl of extracted.tables) {
+                controller.enqueue(
+                  encoder.encode(`data: ${JSON.stringify({ table: tbl })}\n\n`)
+                );
+              }
+              emittedAny = true;
+            }
+
+            if (emittedAny) {
+              if (prefixForFallback) skipNextClosingFence = true;
+              if (extracted.cleanText) {
+                rawEmitTextChunk(extracted.cleanText);
+              }
+              return true;
+            }
+
+            // If it was an explicit pseudo-call for calculate_math, suppress raw code leak
+            if (CALL_START_REGEX.test(rawBlock)) {
+              if (prefixForFallback) skipNextClosingFence = true;
+              return true;
+            }
+
+            return false;
+          };
+
+          const finalizeCapturedJson = () => {
+            const rawBlock = jsonBuffer;
+            const prefix = fencePrefix;
+            capturingJson = false;
+            fencePrefix = "";
+            jsonBuffer = "";
+            jsonDepth = 0;
+            jsonQuote = null;
+            jsonEsc = false;
+
+            if (emitExtractedPayloads(rawBlock, prefix)) {
+              return;
+            }
+
+            rawEmitTextChunk(`${prefix}${rawBlock}`);
+          };
+
+          const finalizeCapturedCall = () => {
+            const rawBlock = callBuffer;
+            const prefix = fencePrefix;
+            capturingCall = false;
+            callOrphanMode = false;
+            fencePrefix = "";
+            callBuffer = "";
+            callParenDepth = 0;
+            callBraceDepth = 0;
+            callBracketDepth = 0;
+            callQuote = null;
+            callEsc = false;
+            callPendingClosingBrackets = false;
+
+            if (emitExtractedPayloads(rawBlock, prefix)) {
+              return;
+            }
+
+            rawEmitTextChunk(`${prefix}${rawBlock}`);
+          };
+
+          const feedJsonChars = (str: string): string => {
+            for (let idx = 0; idx < str.length; idx++) {
+              const ch = str[idx];
+              jsonBuffer += ch;
+              if (jsonQuote) {
+                if (jsonEsc) {
+                  jsonEsc = false;
+                } else if (ch === "\\") {
+                  jsonEsc = true;
+                } else if (ch === jsonQuote) {
+                  jsonQuote = null;
+                }
+              } else {
+                if (ch === '"' || ch === "'") {
+                  jsonQuote = ch;
+                } else if (ch === "{") {
+                  jsonDepth++;
+                } else if (ch === "}") {
+                  jsonDepth--;
+                  if (jsonDepth === 0) {
+                    finalizeCapturedJson();
+                    return str.slice(idx + 1);
+                  }
+                }
+              }
+              if (jsonBuffer.length > 35000) {
+                const aborted = `${fencePrefix}${jsonBuffer}`;
+                capturingJson = false;
+                fencePrefix = "";
+                jsonBuffer = "";
+                jsonDepth = 0;
+                jsonQuote = null;
+                jsonEsc = false;
+                rawEmitTextChunk(aborted);
+                return str.slice(idx + 1);
+              }
+            }
+            return "";
+          };
+
+          const feedCallChars = (str: string): string => {
+            for (let idx = 0; idx < str.length; idx++) {
+              const ch = str[idx];
+
+              if (callPendingClosingBrackets) {
+                if (ch === "]" || ch === " " || ch === "\t") {
+                  callBuffer += ch;
+                  if (callBuffer.trimEnd().endsWith("]]")) {
+                    finalizeCapturedCall();
+                    return str.slice(idx + 1);
+                  }
+                  continue;
+                }
+                finalizeCapturedCall();
+                return str.slice(idx);
+              }
+
+              callBuffer += ch;
+              if (callQuote) {
+                if (callEsc) {
+                  callEsc = false;
+                } else if (ch === "\\") {
+                  callEsc = true;
+                } else if (ch === callQuote) {
+                  callQuote = null;
+                }
+              } else {
+                if (ch === '"' || ch === "'") {
+                  callQuote = ch;
+                } else if (ch === "{") {
+                  callBraceDepth++;
+                } else if (ch === "}") {
+                  callBraceDepth = Math.max(0, callBraceDepth - 1);
+                } else if (ch === "[") {
+                  callBracketDepth++;
+                } else if (ch === "]") {
+                  callBracketDepth = Math.max(0, callBracketDepth - 1);
+                } else if (ch === "(") {
+                  callParenDepth++;
+                } else if (ch === ")") {
+                  if (callOrphanMode && callBraceDepth === 0 && callBracketDepth === 0) {
+                    callPendingClosingBrackets = true;
+                  } else if (!callOrphanMode) {
+                    callParenDepth = Math.max(0, callParenDepth - 1);
+                    if (callParenDepth === 0 && callBraceDepth === 0 && callBracketDepth === 0) {
+                      callPendingClosingBrackets = true;
+                    }
+                  }
+                }
+              }
+
+              if (callBuffer.length > 35000) {
+                const aborted = `${fencePrefix}${callBuffer}`;
+                capturingCall = false;
+                callOrphanMode = false;
+                fencePrefix = "";
+                callBuffer = "";
+                callParenDepth = 0;
+                callBraceDepth = 0;
+                callBracketDepth = 0;
+                callQuote = null;
+                callEsc = false;
+                callPendingClosingBrackets = false;
+                rawEmitTextChunk(aborted);
+                return str.slice(idx + 1);
+              }
+            }
+            return "";
+          };
+
+          const isPotentialLeakPrefix = (partial: string): boolean => {
+            const trimmed = partial.replace(/^\s+/, "");
+            if (!trimmed) return false;
+            const lower = trimmed.toLowerCase();
+            for (const p of SUSPICIOUS_PREFIXES) {
+              if (lower.startsWith(p) || p.startsWith(lower)) {
+                return true;
+              }
+            }
+            return (
+              /\[\[call:/i.test(trimmed) ||
+              /render_(?:data_table|mistake_review|math_canvas)|calculate_math/i.test(
+                trimmed
+              )
+            );
+          };
+
+          const startCallCaptureFrom = (
+            rawRemainder: string,
+            orphanMode: boolean
+          ): string => {
+            capturingCall = true;
+            callOrphanMode = orphanMode;
+            fencePrefix = pendingFenceLine;
+            pendingFenceLine = "";
+            callBuffer = "";
+            callParenDepth = 0;
+            callBraceDepth = 0;
+            callBracketDepth = 0;
+            callQuote = null;
+            callEsc = false;
+            callPendingClosingBrackets = false;
+            return feedCallChars(rawRemainder);
+          };
+
+          const processCompleteLine = (line: string): string => {
+            const trimmed = line.trim();
+
+            if (skipNextClosingFence) {
+              skipNextClosingFence = false;
+              if (trimmed === "```") {
+                return "";
+              }
+            }
+
+            if (/^```(?:json|python|js|ts|javascript)?$/i.test(trimmed)) {
+              if (pendingFenceLine) {
+                rawEmitTextChunk(pendingFenceLine);
+              }
+              pendingFenceLine = line;
+              return "";
+            }
+
+            const callMatch = CALL_START_REGEX.exec(line);
+            if (callMatch && callMatch.index !== undefined) {
+              const beforeCall = line.slice(0, callMatch.index);
+              if (
+                beforeCall.trim() &&
+                !TOOL_NARRATION_REGEX.test(beforeCall) &&
+                !/^\s*(?:[-*•]\s*)?(?:เรียกใช้(?:\s*เครื่องมือ)?|calling|invoking|using)\s*:?\s*$/i.test(
+                  beforeCall
+                )
+              ) {
+                if (pendingFenceLine) {
+                  rawEmitTextChunk(pendingFenceLine);
+                  pendingFenceLine = "";
+                }
+                rawEmitTextChunk(beforeCall);
+              }
+              return startCallCaptureFrom(line.slice(callMatch.index), false);
+            }
+
+            if (ORPHAN_GRIDMODE_REGEX.test(line)) {
+              return startCallCaptureFrom(line, true);
+            }
+
+            if (trimmed.startsWith("{")) {
+              capturingJson = true;
+              fencePrefix = pendingFenceLine;
+              pendingFenceLine = "";
+              jsonBuffer = "";
+              jsonDepth = 0;
+              jsonQuote = null;
+              jsonEsc = false;
+              const leadingWsMatch = line.match(/^\s*/);
+              const startBraceIdx = leadingWsMatch ? leadingWsMatch[0].length : 0;
+              if (startBraceIdx > 0 && !fencePrefix) {
+                rawEmitTextChunk(line.slice(0, startBraceIdx));
+              }
+              return feedJsonChars(line.slice(startBraceIdx));
+            }
+
+            if (pendingFenceLine) {
+              rawEmitTextChunk(pendingFenceLine);
+              pendingFenceLine = "";
+            }
+
+            if (
+              TOOL_NARRATION_REGEX.test(trimmed) ||
+              /(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)/i.test(
+                trimmed
+              )
+            ) {
+              return "";
+            }
+
+            rawEmitTextChunk(line);
+            return "";
+          };
+
+          const emitTextChunk = (textToSend: string) => {
+            if (!textToSend) return;
+            let working = textToSend;
+
+            while (working.length > 0) {
+              if (capturingCall) {
+                working = feedCallChars(working);
+                continue;
+              }
+              if (capturingJson) {
+                working = feedJsonChars(working);
+                continue;
+              }
+
+              lineBuf += working;
+              working = "";
+
+              let nlIdx = lineBuf.indexOf("\n");
+              while (nlIdx !== -1 && !capturingJson && !capturingCall) {
+                const fullLine = lineBuf.slice(0, nlIdx + 1);
+                lineBuf = lineBuf.slice(nlIdx + 1);
+                const leftover = processCompleteLine(fullLine);
+                if (leftover || capturingJson || capturingCall) {
+                  working = leftover + lineBuf;
+                  lineBuf = "";
+                  break;
+                }
+                nlIdx = lineBuf.indexOf("\n");
+              }
+
+              if (!capturingJson && !capturingCall && !working && lineBuf) {
+                if (!pendingFenceLine && !isPotentialLeakPrefix(lineBuf)) {
+                  rawEmitTextChunk(lineBuf);
+                  lineBuf = "";
+                }
+              }
+            }
+          };
+
+          const flushTextFilter = () => {
+            if (capturingCall) {
+              finalizeCapturedCall();
+            }
+            if (capturingJson) {
+              finalizeCapturedJson();
+            }
+            if (pendingFenceLine) {
+              rawEmitTextChunk(pendingFenceLine);
+              pendingFenceLine = "";
+            }
+            if (lineBuf) {
+              const tail = lineBuf;
+              lineBuf = "";
+              const leftover = processCompleteLine(tail);
+              if (capturingCall) {
+                finalizeCapturedCall();
+              }
+              if (capturingJson) {
+                finalizeCapturedJson();
+              }
+              if (leftover) {
+                if (!emitExtractedPayloads(leftover)) {
+                  rawEmitTextChunk(leftover);
+                }
+              }
+            }
           };
 
           const processOutgoingText = (incoming: string) => {
@@ -999,8 +1498,9 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               break;
             }
 
-            // Execute each tool call and stream table payloads immediately when generated
-            const functionResponseParts = roundFunctionCalls.map((fc, fcIdx) => {
+            // Execute each tool call and stream card payloads immediately when generated
+            const functionResponseParts = await Promise.all(
+              roundFunctionCalls.map(async (fc, fcIdx) => {
               if (fc.name === "calculate_math") {
                 const args = (fc.args || {}) as {
                   formula?: string;
@@ -1022,12 +1522,69 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                 };
               }
 
+              if (fc.name === "render_mistake_review") {
+                const normalizedReview = normalizeMistakeReviewToolArgs(
+                  fc.args,
+                  `${Date.now()}-${round}-${fcIdx}`
+                );
+                if (normalizedReview) {
+                  controller.enqueue(
+                    encoder.encode(
+                      `data: ${JSON.stringify({ mistakeReview: normalizedReview })}\n\n`
+                    )
+                  );
+                  return {
+                    functionResponse: {
+                      id: fc.id,
+                      name: fc.name,
+                      response: {
+                        ok: true,
+                        title: normalizedReview.title,
+                        itemCount: normalizedReview.items.length,
+                      },
+                    },
+                  };
+                }
+
+                return {
+                  functionResponse: {
+                    id: fc.id,
+                    name: fc.name,
+                    response: {
+                      ok: false,
+                      error:
+                        "Invalid mistake review data: provide at least one item with wrongAnswer/correctAnswer.",
+                    },
+                  },
+                };
+              }
+
               if (fc.name === "render_data_table") {
                 const normalized = normalizeTableToolArgs(
                   fc.args,
                   `${Date.now()}-${round}-${fcIdx}`
                 );
                 if (normalized) {
+                  const mistakeReview = tryConvertTableToMistakeReview(normalized);
+                  if (mistakeReview) {
+                    controller.enqueue(
+                      encoder.encode(
+                        `data: ${JSON.stringify({ mistakeReview })}\n\n`
+                      )
+                    );
+                    return {
+                      functionResponse: {
+                        id: fc.id,
+                        name: fc.name,
+                        response: {
+                          ok: true,
+                          title: mistakeReview.title,
+                          itemCount: mistakeReview.items.length,
+                        },
+                      },
+                    };
+                  }
+
                   controller.enqueue(
                     encoder.encode(
                       `data: ${JSON.stringify({ table: normalized })}\n\n`
@@ -1104,7 +1661,8 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                   response: { error: `Unknown tool: ${fc.name}` },
                 },
               };
-            });
+            })
+            );
 
             currentContents.push({
               role: "model",
@@ -1120,6 +1678,8 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
             emitTextChunk(emotionPrefixBuffer);
             emotionPrefixBuffer = "";
           }
+
+          flushTextFilter();
 
           controller.enqueue(encoder.encode("data: [DONE]\n\n"));
           controller.close();

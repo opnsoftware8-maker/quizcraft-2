@@ -2,6 +2,7 @@ import type { ChatMessage, ChatAttachmentMeta } from "@/components/ChatMessageLi
 import type { ChatUploadedFile } from "@/lib/chat-files";
 import { sanitizeStructuredTables } from "@/lib/structured-table";
 import { sanitizeMathCanvases } from "@/lib/math-canvas";
+import { sanitizeMistakeReviews } from "@/lib/mistake-review";
 
 export interface SavedChatSession {
   id: string;
@@ -143,6 +144,7 @@ export function loadBrowserChats(userId: string): SavedChatSession[] {
           attachments: Array.isArray(m.attachments) ? m.attachments : undefined,
           uploadedFiles: sanitizeStoredUploadedFiles(m.uploadedFiles),
           tables: sanitizeStructuredTables(m.tables),
+          mistakeReviews: sanitizeMistakeReviews(m.mistakeReviews),
           canvases: sanitizeMathCanvases(m.canvases),
           personaId: typeof m.personaId === "string" ? m.personaId : undefined,
           personaName:

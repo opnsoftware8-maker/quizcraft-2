@@ -26,6 +26,12 @@ import {
   tableToTsv,
 } from "@/lib/structured-table";
 import { MathCanvasData, sanitizeMathCanvases } from "@/lib/math-canvas";
+import {
+  MistakeReviewData,
+  extractLeakedToolPayloadsFromText,
+  mistakeReviewToPlainText,
+  sanitizeMistakeReviews,
+} from "@/lib/mistake-review";
 import type { ChatUploadedFile } from "@/lib/chat-files";
 
 type ApiChatFilePayload = {
@@ -259,6 +265,7 @@ export function useChatStream({
       let streamFinished = false;
       let accumulatedText = "";
       let accumulatedTables: StructuredTableData[] = [];
+      let accumulatedMistakeReviews: MistakeReviewData[] = [];
       let accumulatedCanvases: MathCanvasData[] = [];
       let selectedEmotion: { id: string; label: string; image: string } | null =
         null;
@@ -326,6 +333,9 @@ export function useChatStream({
                   ...(accumulatedTables.length > 0
                     ? { tables: accumulatedTables }
                     : {}),
+                  ...(accumulatedMistakeReviews.length > 0
+                    ? { mistakeReviews: accumulatedMistakeReviews }
+                    : {}),
                   ...(accumulatedCanvases.length > 0
                     ? { canvases: accumulatedCanvases }
                     : {}),
@@ -365,6 +375,23 @@ export function useChatStream({
           const next = prev.map((m) =>
             m.id === targetAiId
               ? { ...m, tables: accumulatedTables, thinkingStage: currentStage }
+              : m
+          );
+          messagesRef.current = next;
+          return next;
+        });
+      };
+
+      const appendMistakeReviewToTarget = (review: MistakeReviewData) => {
+        accumulatedMistakeReviews = [...accumulatedMistakeReviews, review];
+        setMessages((prev) => {
+          const next = prev.map((m) =>
+            m.id === targetAiId
+              ? {
+                  ...m,
+                  mistakeReviews: accumulatedMistakeReviews,
+                  thinkingStage: currentStage,
+                }
               : m
           );
           messagesRef.current = next;
@@ -577,6 +604,14 @@ export function useChatStream({
                     appendTableToTarget(validTables[0]);
                   }
                 }
+                if (parsed?.mistakeReview) {
+                  hasServerStageOrOutput = true;
+                  clearStageTimers();
+                  const validReviews = sanitizeMistakeReviews([parsed.mistakeReview]);
+                  if (validReviews && validReviews.length > 0) {
+                    appendMistakeReviewToTarget(validReviews[0]);
+                  }
+                }
                 if (parsed?.canvas) {
                   hasServerStageOrOutput = true;
                   clearStageTimers();
@@ -598,13 +633,34 @@ export function useChatStream({
         await dripPromise;
 
         if (!controller.signal.aborted) {
+          const recovered = extractLeakedToolPayloadsFromText(
+            accumulatedText,
+            targetAiId
+          );
+          if (recovered.mistakeReviews.length > 0) {
+            accumulatedMistakeReviews = [
+              ...accumulatedMistakeReviews,
+              ...recovered.mistakeReviews,
+            ];
+          }
+          if (recovered.tables.length > 0) {
+            accumulatedTables = [...accumulatedTables, ...recovered.tables];
+          }
+          if (recovered.canvases.length > 0) {
+            accumulatedCanvases = [...accumulatedCanvases, ...recovered.canvases];
+          }
+          const sanitizedAccumulated = recovered.cleanText;
+
           const hasAnyOutput =
-            accumulatedText.length > 0 ||
+            sanitizedAccumulated.length > 0 ||
             accumulatedTables.length > 0 ||
+            accumulatedMistakeReviews.length > 0 ||
             accumulatedCanvases.length > 0;
           const finalText =
-            accumulatedText ||
-            (accumulatedTables.length > 0 || accumulatedCanvases.length > 0
+            sanitizedAccumulated ||
+            (accumulatedTables.length > 0 ||
+            accumulatedMistakeReviews.length > 0 ||
+            accumulatedCanvases.length > 0
               ? ""
               : language === "en"
                 ? "No response received. Please try again."
@@ -648,6 +704,7 @@ export function useChatStream({
             const firestoreText =
               finalText ||
               [
+                ...accumulatedMistakeReviews.map((r) => `[Review] ${r.title}`),
                 ...accumulatedTables.map((t) => `[Table] ${t.title}`),
                 ...accumulatedCanvases.map((c) => `[Graph] ${c.title}`),
               ].join("\n") ||
@@ -871,6 +928,13 @@ export function useChatStream({
         const parts: string[] = [];
         const base = (m.apiContent || m.content).trim();
         if (base) parts.push(base);
+        if (m.mistakeReviews && m.mistakeReviews.length > 0) {
+          parts.push(
+            m.mistakeReviews
+              .map((r) => `[Mistake Review: ${r.title}]\n${mistakeReviewToPlainText(r)}`)
+              .join("\n\n")
+          );
+        }
         if (m.tables && m.tables.length > 0) {
           parts.push(
             m.tables.map((t) => `[Table: ${t.title}]\n${tableToTsv(t)}`).join("\n\n")
@@ -932,6 +996,13 @@ export function useChatStream({
         const parts: string[] = [];
         const base = (m.apiContent || m.content).trim();
         if (base) parts.push(base);
+        if (m.mistakeReviews && m.mistakeReviews.length > 0) {
+          parts.push(
+            m.mistakeReviews
+              .map((r) => `[Mistake Review: ${r.title}]\n${mistakeReviewToPlainText(r)}`)
+              .join("\n\n")
+          );
+        }
         if (m.tables && m.tables.length > 0) {
           parts.push(
             m.tables.map((t) => `[Table: ${t.title}]\n${tableToTsv(t)}`).join("\n\n")
@@ -974,6 +1045,7 @@ export function useChatStream({
                 ...m,
                 content: "",
                 tables: undefined,
+                mistakeReviews: undefined,
                 canvases: undefined,
                 emotionId: undefined,
                 emotionLabel: undefined,

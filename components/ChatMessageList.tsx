@@ -54,6 +54,12 @@ import { AiPersona, AiEmotion } from "@/lib/firestore-personas";
 import { useLanguage } from "@/lib/language-context";
 import { StructuredTableData, tableToTsv } from "@/lib/structured-table";
 import { MathCanvasData } from "@/lib/math-canvas";
+import {
+  MistakeReviewData,
+  extractLeakedToolPayloadsFromText,
+  mistakeReviewToPlainText,
+} from "@/lib/mistake-review";
+import { MistakeReviewCard } from "@/components/MistakeReviewCard";
 import { markdownToCleanPlainText } from "@/lib/plain-text";
 import { type ChatUploadedFile, formatFileSize } from "@/lib/chat-files";
 
@@ -80,6 +86,7 @@ export interface ChatMessage {
   attachments?: ChatAttachmentMeta[];
   uploadedFiles?: ChatUploadedFile[];
   tables?: StructuredTableData[];
+  mistakeReviews?: MistakeReviewData[];
   canvases?: MathCanvasData[];
   personaId?: string;
   personaName?: string;
@@ -248,7 +255,35 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
   onExpandTable,
   onExpandCanvas,
 }: ChatMessageRowProps) {
-  if (msg.role === "user") {
+  const isUser = msg.role === "user";
+  const isActivelyStreaming = !isUser && msg.status === "streaming";
+  const recovered = React.useMemo(() => {
+    if (isUser || isActivelyStreaming || !msg.content) {
+      return {
+        cleanText: msg.content,
+        tables: [] as StructuredTableData[],
+        mistakeReviews: [] as MistakeReviewData[],
+        canvases: [] as MathCanvasData[],
+      };
+    }
+    return extractLeakedToolPayloadsFromText(msg.content, msg.id);
+  }, [isUser, isActivelyStreaming, msg.content, msg.id]);
+
+  const renderedText = recovered.cleanText;
+  const renderedTables = React.useMemo(
+    () => (isUser ? [] : [...(msg.tables || []), ...recovered.tables]),
+    [isUser, msg.tables, recovered.tables]
+  );
+  const renderedMistakeReviews = React.useMemo(
+    () => (isUser ? [] : [...(msg.mistakeReviews || []), ...recovered.mistakeReviews]),
+    [isUser, msg.mistakeReviews, recovered.mistakeReviews]
+  );
+  const renderedCanvases = React.useMemo(
+    () => (isUser ? [] : [...(msg.canvases || []), ...recovered.canvases]),
+    [isUser, msg.canvases, recovered.canvases]
+  );
+
+  if (isUser) {
     return (
       <div className="flex flex-col items-end gap-2 w-full">
         {msg.uploadedFiles && msg.uploadedFiles.length > 0 && (
@@ -343,10 +378,10 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
     );
   }
 
-  const hasTables = Boolean(msg.tables && msg.tables.length > 0);
-  const hasCanvases = Boolean(msg.canvases && msg.canvases.length > 0);
-  const hasText = msg.content.trim().length > 0;
-  const isActivelyStreaming = msg.status === "streaming";
+  const hasTables = renderedTables.length > 0;
+  const hasMistakeReviews = renderedMistakeReviews.length > 0;
+  const hasCanvases = renderedCanvases.length > 0;
+  const hasText = renderedText.trim().length > 0;
   const showThinkingBelowOrInline = isActivelyStreaming && !hasText;
 
   return (
@@ -368,32 +403,33 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
       <div className="w-full">
         {hasText && (
           <MarkdownRenderer
-            content={msg.content}
+            content={renderedText}
             isStreaming={isActivelyStreaming}
           />
         )}
-        {msg.tables &&
-          msg.tables.map((tbl) => (
-            <DataTableCard
-              key={tbl.id}
-              table={tbl}
-              onExpand={onExpandTable}
-            />
-          ))}
-        {msg.canvases &&
-          msg.canvases.map((cv) => (
-            <MathCanvasCard
-              key={cv.id}
-              canvas={cv}
-              onExpand={onExpandCanvas}
-            />
-          ))}
+        {renderedMistakeReviews.map((rev) => (
+          <MistakeReviewCard key={rev.id} review={rev} />
+        ))}
+        {renderedTables.map((tbl) => (
+          <DataTableCard
+            key={tbl.id}
+            table={tbl}
+            onExpand={onExpandTable}
+          />
+        ))}
+        {renderedCanvases.map((cv) => (
+          <MathCanvasCard
+            key={cv.id}
+            canvas={cv}
+            onExpand={onExpandCanvas}
+          />
+        ))}
 
         {showThinkingBelowOrInline && (
           <ThinkingStatusIndicator
             stage={msg.thinkingStage}
             language={language}
-            compact={hasTables || hasCanvases}
+            compact={hasTables || hasMistakeReviews || hasCanvases}
           />
         )}
       </div>
@@ -472,7 +508,7 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
 
           {/* 5 & 6. Create Quiz + Summarize directly from this response */}
           {msg.status === "done" &&
-            (hasText || hasTables || hasCanvases) &&
+            (hasText || hasTables || hasMistakeReviews || hasCanvases) &&
             (onCreateQuizFromMessage || onSummarizeFromMessage) && (
               <>
                 <span
@@ -584,18 +620,21 @@ export function ChatMessageList({
 
   const handleCopy = useCallback(async (msg: ChatMessage) => {
     const parts: string[] = [];
-    if (msg.content.trim()) {
-      parts.push(markdownToCleanPlainText(msg.content));
+    const recovered = extractLeakedToolPayloadsFromText(msg.content, msg.id);
+    if (recovered.cleanText.trim()) {
+      parts.push(markdownToCleanPlainText(recovered.cleanText));
     }
-    if (msg.tables && msg.tables.length > 0) {
-      for (const tbl of msg.tables) {
-        parts.push(`${tbl.title}\n${tableToTsv(tbl)}`);
-      }
+    const allReviews = [...(msg.mistakeReviews || []), ...recovered.mistakeReviews];
+    for (const rev of allReviews) {
+      parts.push(mistakeReviewToPlainText(rev));
     }
-    if (msg.canvases && msg.canvases.length > 0) {
-      for (const cv of msg.canvases) {
-        parts.push(`[${cv.title}]`);
-      }
+    const allTables = [...(msg.tables || []), ...recovered.tables];
+    for (const tbl of allTables) {
+      parts.push(`${tbl.title}\n${tableToTsv(tbl)}`);
+    }
+    const allCanvases = [...(msg.canvases || []), ...recovered.canvases];
+    for (const cv of allCanvases) {
+      parts.push(`[${cv.title}]`);
     }
     const text = parts.join("\n\n");
     if (!text) return;

@@ -16,6 +16,7 @@ import { useStudyHistory } from "@/hooks/useStudyHistory";
 import type { StudyHistoryItem } from "@/lib/firestore-study-history";
 import { type ChatUploadedFile, MAX_CHAT_FILES } from "@/lib/chat-files";
 import { tableToTsv } from "@/lib/structured-table";
+import { mistakeReviewToPlainText } from "@/lib/mistake-review";
 import { useLanguage } from "@/lib/language-context";
 import { useFirebase } from "@/lib/firebase-context";
 import { retryDynamicImport } from "@/lib/chunk-recovery";
@@ -171,6 +172,13 @@ function ChatWorkspace({ userId }: { userId: string }) {
       const parts: string[] = [];
       if (aiMsg.content.trim()) {
         parts.push(aiMsg.content.trim());
+      }
+      if (aiMsg.mistakeReviews && aiMsg.mistakeReviews.length > 0) {
+        parts.push(
+          aiMsg.mistakeReviews
+            .map((r) => mistakeReviewToPlainText(r))
+            .join("\n\n")
+        );
       }
       if (aiMsg.tables && aiMsg.tables.length > 0) {
         parts.push(
