@@ -478,6 +478,13 @@ export function extractLeakedToolPayloadsFromText(
       "gridMode" in parsed ||
       "boards" in parsed ||
       "scene3d" in parsed ||
+      "functions" in parsed ||
+      "curves" in parsed ||
+      "shapes" in parsed ||
+      "angles" in parsed ||
+      "equalAspect" in parsed ||
+      ("lines" in parsed && Array.isArray(parsed.lines)) ||
+      ("annotations" in parsed && Array.isArray(parsed.annotations)) ||
       ("xMin" in parsed && "xMax" in parsed && "yMin" in parsed && "yMax" in parsed)
     ) {
       const cv = normalizeMathCanvasToolArgs(parsed, `${idSeedPrefix}-c-${idx}`);
@@ -694,7 +701,7 @@ export function extractLeakedToolPayloadsFromText(
       if (j !== -1) {
         const candidate = working.slice(i, j + 1);
         if (
-          /(?:rows|columns|items|records|gridMode|boards|scene3d)/i.test(
+          /(?:rows|columns|items|records|gridMode|boards|scene3d|functions|curves|shapes|angles|lines|annotations)/i.test(
             candidate
           )
         ) {

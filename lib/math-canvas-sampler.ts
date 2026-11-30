@@ -34,19 +34,33 @@ export interface SampledPoint {
 }
 
 function normalizeMathExpr(raw: string): string {
-  return raw
+  let expr = raw
     .replace(/×/g, "*")
     .replace(/÷/g, "/")
     .replace(/−/g, "-")
     .replace(/π/g, "pi")
     .replace(/θ/g, "theta")
+    .replace(/\*\*/g, "^")
     .replace(/^[yf]\s*\(\s*x\s*\)\s*=\s*/i, "")
     .replace(/^y\s*=\s*/i, "")
     .replace(/^r\s*\(\s*(?:theta|t)\s*\)\s*=\s*/i, "")
     .replace(/^r\s*=\s*/i, "")
     .replace(/^z\s*\(\s*x\s*,\s*y\s*\)\s*=\s*/i, "")
     .replace(/^z\s*=\s*/i, "")
+    .replace(/\bln\s*\(/gi, "log(")
+    .replace(/\blg\s*\(/gi, "log10(")
+    .replace(/\barcsin\s*\(/gi, "asin(")
+    .replace(/\barccos\s*\(/gi, "acos(")
+    .replace(/\barctan\s*\(/gi, "atan(")
+    .replace(/\bcosec\s*\(/gi, "csc(")
     .trim();
+
+  // Convert simple |expr| absolute value bars into abs(expr)
+  if (expr.includes("|") && !expr.includes("||")) {
+    expr = expr.replace(/\|([^|]+)\|/g, "abs($1)");
+  }
+
+  return expr;
 }
 
 function safeCompile(expr: string) {
@@ -212,6 +226,55 @@ function closeAreaSegment(
   ];
 }
 
+export function sampleAreaBetweenFunctions(
+  fn: MathFunctionSpec,
+  canvasXMin: number,
+  canvasXMax: number,
+  canvasYMin: number,
+  canvasYMax: number,
+  sampleCount = 240
+): MathCurvePoint[][] {
+  if (!fn.fillToExpr || (fn.kind && fn.kind !== "cartesian")) return [];
+  const start = fn.xMin !== undefined ? Math.max(canvasXMin, fn.xMin) : canvasXMin;
+  const end = fn.xMax !== undefined ? Math.min(canvasXMax, fn.xMax) : canvasXMax;
+  if (end <= start) return [];
+
+  const c1 = safeCompile(fn.expr);
+  const c2 = safeCompile(fn.fillToExpr);
+  if (!c1 || !c2) return [];
+
+  const ySpan = Math.max(1e-6, canvasYMax - canvasYMin);
+  const yPad = ySpan * 0.45;
+  const clampY = (val: number) =>
+    Math.max(canvasYMin - yPad, Math.min(canvasYMax + yPad, val));
+
+  const segments: MathCurvePoint[][] = [];
+  let upper: MathCurvePoint[] = [];
+  let lower: MathCurvePoint[] = [];
+
+  for (let i = 0; i <= sampleCount; i++) {
+    const x = start + ((end - start) * i) / sampleCount;
+    const y1 = safeEvalNumber(c1, { x });
+    const y2 = safeEvalNumber(c2, { x });
+    if (y1 === null || y2 === null) {
+      if (upper.length >= 2) {
+        segments.push([...upper, ...lower.reverse()]);
+      }
+      upper = [];
+      lower = [];
+      continue;
+    }
+    upper.push({ x, y: clampY(y1) });
+    lower.push({ x, y: clampY(y2) });
+  }
+
+  if (upper.length >= 2) {
+    segments.push([...upper, ...lower.reverse()]);
+  }
+
+  return segments;
+}
+
 export function getShapePolygonPoints(shape: MathShapeSpec): MathCurvePoint[] | null {
   if (shape.type === "polygon" && shape.points && shape.points.length >= 3) {
     return shape.points;
@@ -236,6 +299,35 @@ export function getShapePolygonPoints(shape: MathShapeSpec): MathCurvePoint[] | 
       { x: shape.x + shape.width, y: shape.y + shape.height },
       { x: shape.x, y: shape.y + shape.height },
     ];
+  }
+  return null;
+}
+
+export function getShapeLabelAnchor(shape: MathShapeSpec): MathCurvePoint | null {
+  if (shape.type === "rect" && shape.width && shape.height) {
+    return { x: shape.x + shape.width / 2, y: shape.y + shape.height / 2 };
+  }
+  if (shape.type === "circle" || shape.type === "ellipse" || shape.type === "regularPolygon") {
+    return { x: shape.x, y: shape.y };
+  }
+  if (shape.type === "sector" && shape.r) {
+    const a1 = shape.startAngleDeg ?? 0;
+    const a2 = shape.endAngleDeg ?? 90;
+    const midRad = (((a1 + a2) / 2) * Math.PI) / 180;
+    return {
+      x: shape.x + shape.r * 0.58 * Math.cos(midRad),
+      y: shape.y + shape.r * 0.58 * Math.sin(midRad),
+    };
+  }
+  if (shape.type === "polygon" && shape.points && shape.points.length >= 3) {
+    const sum = shape.points.reduce(
+      (acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }),
+      { x: 0, y: 0 }
+    );
+    return {
+      x: sum.x / shape.points.length,
+      y: sum.y / shape.points.length,
+    };
   }
   return null;
 }
@@ -558,14 +650,35 @@ function projectCameraPoint(
 }
 
 function shadeColorWithIntensity(hexOrCss: string, intensity: number): string {
-  const m = /^#([0-9a-fA-F]{6})$/.exec(hexOrCss.trim());
-  if (!m) return hexOrCss;
-  const num = parseInt(m[1], 16);
-  const r = (num >> 16) & 255;
-  const g = (num >> 8) & 255;
-  const b = num & 255;
-  // Blend gently toward white for bright faces and slightly darker for shadowed faces
-  const factor = 0.65 + intensity * 0.45;
+  const trimmed = hexOrCss.trim();
+  let r: number | null = null;
+  let g: number | null = null;
+  let b: number | null = null;
+
+  const m6 = /^#([0-9a-fA-F]{6})$/.exec(trimmed);
+  const m3 = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
+  const mRgb = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i.exec(trimmed);
+
+  if (m6) {
+    const num = parseInt(m6[1], 16);
+    r = (num >> 16) & 255;
+    g = (num >> 8) & 255;
+    b = num & 255;
+  } else if (m3) {
+    r = parseInt(m3[1][0] + m3[1][0], 16);
+    g = parseInt(m3[1][1] + m3[1][1], 16);
+    b = parseInt(m3[1][2] + m3[1][2], 16);
+  } else if (mRgb) {
+    r = Number(mRgb[1]);
+    g = Number(mRgb[2]);
+    b = Number(mRgb[3]);
+  }
+
+  if (r === null || g === null || b === null) {
+    return trimmed;
+  }
+
+  const factor = 0.68 + intensity * 0.4;
   const sr = Math.max(0, Math.min(255, Math.round(r * factor)));
   const sg = Math.max(0, Math.min(255, Math.round(g * factor)));
   const sb = Math.max(0, Math.min(255, Math.round(b * factor)));
@@ -821,9 +934,47 @@ export function projectMathScene3D(
   const perspective = scene.perspective ?? 0.08;
   const centerX = scene.centerX ?? (canvasXMin + canvasXMax) / 2;
   const centerY = scene.centerY ?? (canvasYMin + canvasYMax) / 2;
-  const scale = scene.scale ?? 1;
 
   const rotMat = buildRotationMatrix3D(azimuthDeg, elevationDeg);
+
+  // Auto-scale 3D scene if scale was not explicitly specified so solids/surfaces fit cleanly
+  let scale = scene.scale ?? 1;
+  if (scene.scale === undefined) {
+    const sampleCamPoints: [number, number, number][] = [];
+    for (const solid of scene.solids) {
+      const mesh = buildSolidMesh(solid);
+      mesh.vertices.forEach((v) =>
+        sampleCamPoints.push(rotatePointWithMatrix(v, rotMat))
+      );
+    }
+    for (const l3 of scene.lines3d) {
+      sampleCamPoints.push(rotatePointWithMatrix(l3.from, rotMat));
+      sampleCamPoints.push(rotatePointWithMatrix(l3.to, rotMat));
+    }
+    for (const pt3 of scene.points3d) {
+      sampleCamPoints.push(
+        rotatePointWithMatrix([pt3.x, pt3.y, pt3.z], rotMat)
+      );
+    }
+    if (sampleCamPoints.length > 0) {
+      let maxHalfX = 0;
+      let maxHalfY = 0;
+      for (const cam of sampleCamPoints) {
+        const p = projectCameraPoint(cam, perspective, 0, 0, 1);
+        maxHalfX = Math.max(maxHalfX, Math.abs(p.x));
+        maxHalfY = Math.max(maxHalfY, Math.abs(p.y));
+      }
+      const xHalfSpan = (canvasXMax - canvasXMin) * 0.36;
+      const yHalfSpan = (canvasYMax - canvasYMin) * 0.36;
+      if (maxHalfX > 1e-4 && maxHalfY > 1e-4) {
+        const fitScale = Math.min(xHalfSpan / maxHalfX, yHalfSpan / maxHalfY);
+        if (fitScale < 0.85 || fitScale > 1.8) {
+          scale = Math.max(0.25, Math.min(6, fitScale));
+        }
+      }
+    }
+  }
+
   const lightDir = [0.45, -0.55, 0.7];
   const lightLen = Math.hypot(lightDir[0], lightDir[1], lightDir[2]);
 

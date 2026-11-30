@@ -25,21 +25,20 @@ import {
   MathCurvePoint,
   MathFillPattern,
   MathGridMode,
+  resolveBoardCells,
 } from "@/lib/math-canvas";
 import {
   ComputedAngleRender,
   SampledPoint,
   computeScreenAngleArc,
   extractPolygonAngles,
+  getShapeLabelAnchor,
   getShapePolygonPoints,
   projectMathScene3D,
+  sampleAreaBetweenFunctions,
   sampleAreaSegments,
   sampleMathFunction,
 } from "@/lib/math-canvas-sampler";
-import {
-  renderChessPiecePaths,
-  resolveBoardCells,
-} from "@/lib/math-canvas-paint";
 import { MathLatexLabel } from "@/components/MathLatexLabel";
 import { useLanguage } from "@/lib/language-context";
 
@@ -168,20 +167,59 @@ export function MathCanvasView({
     return { top: 24, right: 24, bottom: 24, left: 24 };
   }, [effectiveGridMode]);
 
+  const plotRange = useMemo(() => {
+    const availW = LOGICAL_WIDTH - pad.left - pad.right;
+    const availH = logicalHeight - pad.top - pad.bottom;
+    const xSpan = Math.max(1e-6, canvas.xMax - canvas.xMin);
+    const ySpan = Math.max(1e-6, canvas.yMax - canvas.yMin);
+
+    if (canvas.equalAspect) {
+      const pxPerUnit = Math.min(availW / xSpan, availH / ySpan);
+      const usedW = xSpan * pxPerUnit;
+      const usedH = ySpan * pxPerUnit;
+      const left = pad.left + (availW - usedW) / 2;
+      const top = pad.top + (availH - usedH) / 2;
+      return {
+        xStart: left,
+        xEnd: left + usedW,
+        yBottom: top + usedH,
+        yTop: top,
+      };
+    }
+
+    return {
+      xStart: pad.left,
+      xEnd: LOGICAL_WIDTH - pad.right,
+      yBottom: logicalHeight - pad.bottom,
+      yTop: pad.top,
+    };
+  }, [
+    canvas.equalAspect,
+    canvas.xMin,
+    canvas.xMax,
+    canvas.yMin,
+    canvas.yMax,
+    logicalHeight,
+    pad.left,
+    pad.right,
+    pad.top,
+    pad.bottom,
+  ]);
+
   const xScale = useMemo(
     () =>
       scaleLinear()
         .domain([canvas.xMin, canvas.xMax])
-        .range([pad.left, LOGICAL_WIDTH - pad.right]),
-    [canvas.xMin, canvas.xMax, pad.left, pad.right]
+        .range([plotRange.xStart, plotRange.xEnd]),
+    [canvas.xMin, canvas.xMax, plotRange.xStart, plotRange.xEnd]
   );
 
   const yScale = useMemo(
     () =>
       scaleLinear()
         .domain([canvas.yMin, canvas.yMax])
-        .range([logicalHeight - pad.bottom, pad.top]),
-    [canvas.yMin, canvas.yMax, logicalHeight, pad.bottom, pad.top]
+        .range([plotRange.yBottom, plotRange.yTop]),
+    [canvas.yMin, canvas.yMax, plotRange.yBottom, plotRange.yTop]
   );
 
   const xTicks = useMemo(
@@ -218,7 +256,19 @@ export function MathCanvasView({
       const d = pathGen(pts) || "";
 
       const areaPaths: string[] = [];
-      if (fn.fillToY !== undefined || fn.fillColor) {
+      if (fn.fillToExpr) {
+        const betweenSegments = sampleAreaBetweenFunctions(
+          fn,
+          canvas.xMin,
+          canvas.xMax,
+          canvas.yMin,
+          canvas.yMax
+        );
+        for (const seg of betweenSegments) {
+          const ad = areaPathGen(seg);
+          if (ad) areaPaths.push(ad);
+        }
+      } else if (fn.fillToY !== undefined || fn.fillColor) {
         const baseline = fn.fillToY ?? 0;
         const segments = sampleAreaSegments(pts, baseline);
         for (const seg of segments) {
@@ -349,10 +399,13 @@ export function MathCanvasView({
         map.set(key, `pat-${mode}-${canvas.id}-${idx++}`);
       }
     };
+    canvas.functions.forEach((f) =>
+      register(f.fillPattern, f.fillColor || f.color)
+    );
     canvas.curves.forEach((c) => register(c.fillPattern, c.fill));
     canvas.shapes.forEach((s) => register(s.fillPattern, s.fill));
     return map;
-  }, [canvas.curves, canvas.shapes, mode, canvas.id]);
+  }, [canvas.functions, canvas.curves, canvas.shapes, mode, canvas.id]);
 
   // Arrow Markers for all used colors
   const colorToMarkerId = useMemo(() => {
@@ -669,10 +722,10 @@ export function MathCanvasView({
                 <defs>
                   <clipPath id={clipId}>
                     <rect
-                      x={pad.left}
-                      y={pad.top}
-                      width={LOGICAL_WIDTH - pad.left - pad.right}
-                      height={logicalHeight - pad.top - pad.bottom}
+                      x={plotRange.xStart - 3}
+                      y={plotRange.yTop - 3}
+                      width={plotRange.xEnd - plotRange.xStart + 6}
+                      height={plotRange.yBottom - plotRange.yTop + 6}
                     />
                   </clipPath>
 
@@ -763,9 +816,9 @@ export function MathCanvasView({
                         <line
                           key={`gx-${tx}`}
                           x1={px}
-                          y1={pad.top}
+                          y1={plotRange.yTop}
                           x2={px}
-                          y2={logicalHeight - pad.bottom}
+                          y2={plotRange.yBottom}
                           stroke={
                             effectiveGridMode === "faint" ? "#EAE7DF" : "#EFECE4"
                           }
@@ -781,9 +834,9 @@ export function MathCanvasView({
                       return (
                         <line
                           key={`gy-${ty}`}
-                          x1={pad.left}
+                          x1={plotRange.xStart}
                           y1={py}
-                          x2={LOGICAL_WIDTH - pad.right}
+                          x2={plotRange.xEnd}
                           y2={py}
                           stroke={
                             effectiveGridMode === "faint" ? "#EAE7DF" : "#EFECE4"
@@ -810,7 +863,7 @@ export function MathCanvasView({
                         <text
                           key={`flx-${tx}`}
                           x={xScale(tx)}
-                          y={logicalHeight - pad.bottom + 12}
+                          y={plotRange.yBottom + 12}
                           textAnchor="middle"
                         >
                           {formatTickNumber(tx)}
@@ -821,7 +874,7 @@ export function MathCanvasView({
                       idx % 2 === 0 ? (
                         <text
                           key={`fly-${ty}`}
-                          x={pad.left - 5}
+                          x={plotRange.xStart - 5}
                           y={yScale(ty) + 3}
                           textAnchor="end"
                         >
@@ -836,9 +889,9 @@ export function MathCanvasView({
                 {effectiveGridMode === "axes" && (
                   <g>
                     <line
-                      x1={pad.left}
+                      x1={plotRange.xStart}
                       y1={originY}
-                      x2={LOGICAL_WIDTH - pad.right + 8}
+                      x2={plotRange.xEnd + 8}
                       y2={originY}
                       stroke="#6B6A65"
                       strokeWidth={1.5}
@@ -846,9 +899,9 @@ export function MathCanvasView({
                     />
                     <line
                       x1={originX}
-                      y1={logicalHeight - pad.bottom}
+                      y1={plotRange.yBottom}
                       x2={originX}
-                      y2={pad.top - 8}
+                      y2={plotRange.yTop - 8}
                       stroke="#6B6A65"
                       strokeWidth={1.5}
                       markerEnd={`url(#${colorToMarkerId.get("#6B6A65")})`}
@@ -864,7 +917,7 @@ export function MathCanvasView({
                       }
                       const px = xScale(tx);
                       const labelY = Math.min(
-                        logicalHeight - pad.bottom + 14,
+                        plotRange.yBottom + 14,
                         originY + 14
                       );
                       return (
@@ -900,7 +953,7 @@ export function MathCanvasView({
                         return null;
                       }
                       const py = yScale(ty);
-                      const labelX = Math.max(pad.left - 6, originX - 7);
+                      const labelX = Math.max(plotRange.xStart - 6, originX - 7);
                       return (
                         <g key={`ty-${ty}`}>
                           <line
@@ -942,7 +995,7 @@ export function MathCanvasView({
 
                     {canvas.xLabel && (
                       <text
-                        x={LOGICAL_WIDTH - pad.right + 12}
+                        x={plotRange.xEnd + 12}
                         y={originY + 4}
                         textAnchor="start"
                         fontSize="11.5"
@@ -955,7 +1008,7 @@ export function MathCanvasView({
                     {canvas.yLabel && (
                       <text
                         x={originX}
-                        y={pad.top - 13}
+                        y={plotRange.yTop - 13}
                         textAnchor="middle"
                         fontSize="11.5"
                         fontWeight="600"
@@ -969,7 +1022,7 @@ export function MathCanvasView({
 
                 {/* Clipped Mathematical Geometry Layer */}
                 <g clipPath={`url(#${clipId})`}>
-                  {/* Structured Grids / Chessboards / Simulation Boards */}
+                  {/* Structured Grids, Tables, Color Grids & Matrices */}
                   {canvas.boards?.map((board, bIdx) => {
                     const bx1 = xScale(board.x);
                     const bx2 = xScale(board.x + board.width);
@@ -982,35 +1035,53 @@ export function MathCanvasView({
                     const cw = bw / board.cols;
                     const ch = bh / board.rows;
                     const cellMap = resolveBoardCells(board);
-                    const isChecker = board.style === "checkerboard";
-                    const lightCol =
-                      board.lightColor || (isChecker ? "#F0D9B5" : "#FFFFFF");
+                    const isChecker = board.style === "checker";
+                    const isMatrix = board.style === "matrix";
+                    const isTable = board.style === "table";
+                    const lightCol = board.lightColor || "#FFFFFF";
                     const darkCol =
-                      board.darkColor || (isChecker ? "#B58863" : "#F5F3EE");
-                    const borderCol = board.borderColor || "#3D2B1F";
+                      board.darkColor || (isChecker ? "#E5E7EB" : "#FAF9F5");
+                    const borderCol = board.borderColor || "#1F1E1D";
                     const lineCol =
-                      board.gridLineColor ||
-                      (isChecker ? "#8C6D4F" : "#CBD5E1");
-                    const isChessCoord =
-                      Boolean(board.preset) ||
-                      (board.rows === 8 && board.cols === 8 && isChecker);
+                      board.gridLineColor || (isMatrix ? "#E5E3DC" : "#CBD5E1");
+                    const headerFill = board.headerFill || "#EFECE4";
+                    const headerTextColor = board.headerTextColor || "#1F1E1D";
 
                     return (
                       <g key={`board-${bIdx}`}>
                         {Array.from({ length: board.rows }).map((_, r) =>
                           Array.from({ length: board.cols }).map((__, c) => {
                             const cell = cellMap.get(`${r}-${c}`);
-                            const defaultFill = isChecker
-                              ? (r + c) % 2 === 0
-                                ? lightCol
-                                : darkCol
-                              : lightCol;
+                            const isHeaderCell = Boolean(board.headerRow && r === 0);
+                            const defaultFill = isHeaderCell
+                              ? headerFill
+                              : isChecker
+                                ? (r + c) % 2 === 0
+                                  ? lightCol
+                                  : darkCol
+                                : board.striped && r % 2 === 1
+                                  ? darkCol
+                                  : lightCol;
                             const fillCol = cell?.fill || defaultFill;
                             const cx = left + c * cw;
                             const cy = top + r * ch;
-                            const pieceSpec = cell?.piece
-                              ? renderChessPiecePaths(cell.piece)
-                              : null;
+                            const cellText = cell?.text || "";
+                            const maxFitFont =
+                              cellText.length > 0
+                                ? Math.min(
+                                    14.5,
+                                    Math.min(cw, ch) * 0.44,
+                                    (cw * 0.88) / Math.max(1.5, cellText.length * 0.56)
+                                  )
+                                : 12;
+                            const cellFontSize = Math.max(8, maxFitFont);
+                            const resolvedTextColor =
+                              cell?.textColor ||
+                              (isHeaderCell ? headerTextColor : "#1F1E1D");
+                            const isBold =
+                              cell?.bold !== undefined
+                                ? cell.bold
+                                : isHeaderCell || isTable;
 
                             return (
                               <g key={`cell-${r}-${c}`}>
@@ -1023,7 +1094,7 @@ export function MathCanvasView({
                                   fillOpacity={1}
                                   stroke={lineCol}
                                   strokeOpacity={1}
-                                  strokeWidth={0.8}
+                                  strokeWidth={isMatrix ? 0.65 : 0.9}
                                 />
                                 {cell?.highlight && (
                                   <rect
@@ -1037,71 +1108,17 @@ export function MathCanvasView({
                                     strokeWidth={2.2}
                                   />
                                 )}
-                                {pieceSpec && (
-                                  <svg
-                                    x={cx + cw * 0.08}
-                                    y={cy + ch * 0.08}
-                                    width={cw * 0.84}
-                                    height={ch * 0.84}
-                                    viewBox="0 0 45 45"
-                                  >
-                                    {pieceSpec.paths.map((pd, pIdx) => (
-                                      <path
-                                        key={`pp-${pIdx}`}
-                                        d={pd}
-                                        fill={
-                                          pieceSpec.isWhite
-                                            ? "#FFFFFF"
-                                            : "#1F1E1D"
-                                        }
-                                        stroke={
-                                          pieceSpec.isWhite
-                                            ? "#1F1E1D"
-                                            : "#F8FAFC"
-                                        }
-                                        strokeWidth={
-                                          pieceSpec.isWhite ? 1.8 : 1.1
-                                        }
-                                        strokeLinejoin="round"
-                                        strokeLinecap="round"
-                                      />
-                                    ))}
-                                    {pieceSpec.circles?.map((cr, cIdx) => (
-                                      <circle
-                                        key={`pc-${cIdx}`}
-                                        cx={cr.cx}
-                                        cy={cr.cy}
-                                        r={cr.r}
-                                        fill={
-                                          pieceSpec.isWhite
-                                            ? "#FFFFFF"
-                                            : "#1F1E1D"
-                                        }
-                                        stroke={
-                                          pieceSpec.isWhite
-                                            ? "#1F1E1D"
-                                            : "#F8FAFC"
-                                        }
-                                        strokeWidth={
-                                          pieceSpec.isWhite ? 1.6 : 1
-                                        }
-                                      />
-                                    ))}
-                                  </svg>
-                                )}
-                                {cell?.text && (
+                                {cellText && (
                                   <text
                                     x={cx + cw / 2}
-                                    y={cy + ch / 2 + 4}
+                                    y={cy + ch / 2 + cellFontSize * 0.35}
                                     textAnchor="middle"
-                                    fontSize={Math.max(
-                                      9,
-                                      Math.min(15, Math.min(cw, ch) * 0.42)
-                                    )}
-                                    fontWeight="600"
-                                    fill={cell.textColor || "#1F1E1D"}
+                                    fontSize={cellFontSize}
+                                    fontWeight={isBold ? "600" : "500"}
+                                    fill={resolvedTextColor}
+                                    style={{ fontVariantNumeric: "tabular-nums" }}
                                   >
-                                    {cell.text}
+                                    {cellText}
                                   </text>
                                 )}
                               </g>
@@ -1109,18 +1126,79 @@ export function MathCanvasView({
                           })
                         )}
 
-                        <rect
-                          x={left}
-                          y={top}
-                          width={bw}
-                          height={bh}
-                          fill="none"
-                          stroke={borderCol}
-                          strokeOpacity={1}
-                          strokeWidth={2}
-                        />
+                        {isMatrix ? (
+                          <g
+                            stroke={borderCol}
+                            strokeOpacity={1}
+                            strokeWidth={2.4}
+                            fill="none"
+                            strokeLinecap="square"
+                          >
+                            <path
+                              d={`M ${left + 8} ${top} L ${left} ${top} L ${left} ${top + bh} L ${left + 8} ${top + bh}`}
+                            />
+                            <path
+                              d={`M ${left + bw - 8} ${top} L ${left + bw} ${top} L ${left + bw} ${top + bh} L ${left + bw - 8} ${top + bh}`}
+                            />
+                          </g>
+                        ) : (
+                          <rect
+                            x={left}
+                            y={top}
+                            width={bw}
+                            height={bh}
+                            fill="none"
+                            stroke={borderCol}
+                            strokeOpacity={1}
+                            strokeWidth={1.8}
+                          />
+                        )}
 
-                        {board.showCoordinates && (
+                        {board.colLabels && (
+                          <g
+                            fill="#475569"
+                            fontSize="11"
+                            fontWeight="600"
+                            style={{ fontVariantNumeric: "tabular-nums" }}
+                          >
+                            {board.colLabels.slice(0, board.cols).map((lbl, c) =>
+                              lbl ? (
+                                <text
+                                  key={`bcl-${c}`}
+                                  x={left + (c + 0.5) * cw}
+                                  y={top - 7}
+                                  textAnchor="middle"
+                                >
+                                  {lbl}
+                                </text>
+                              ) : null
+                            )}
+                          </g>
+                        )}
+
+                        {board.rowLabels && (
+                          <g
+                            fill="#475569"
+                            fontSize="11"
+                            fontWeight="600"
+                            style={{ fontVariantNumeric: "tabular-nums" }}
+                          >
+                            {board.rowLabels.slice(0, board.rows).map((lbl, r) =>
+                              lbl ? (
+                                <text
+                                  key={`brl-${r}`}
+                                  x={left - 8}
+                                  y={top + (r + 0.5) * ch + 4}
+                                  textAnchor="end"
+                                >
+                                  {lbl}
+                                </text>
+                              ) : null
+                            )}
+                          </g>
+                        )}
+
+                        {board.showCoordinates && !board.colLabels && !board.rowLabels && (
                           <g
                             fill="#6B6A65"
                             fontSize="10"
@@ -1134,9 +1212,7 @@ export function MathCanvasView({
                                 y={top + bh + 13}
                                 textAnchor="middle"
                               >
-                                {isChessCoord && c < 26
-                                  ? String.fromCharCode(97 + c)
-                                  : String(c + 1)}
+                                {String(c + 1)}
                               </text>
                             ))}
                             {Array.from({ length: board.rows }).map((_, r) => (
@@ -1146,9 +1222,7 @@ export function MathCanvasView({
                                 y={top + (r + 0.5) * ch + 3.5}
                                 textAnchor="end"
                               >
-                                {isChessCoord
-                                  ? String(board.rows - r)
-                                  : String(r + 1)}
+                                {String(r + 1)}
                               </text>
                             ))}
                           </g>
@@ -1315,6 +1389,37 @@ export function MathCanvasView({
                         />
                       );
                     }
+                    if (s.type === "sector" && s.r) {
+                      const cx = xScale(s.x);
+                      const cy = yScale(s.y);
+                      const rx = Math.abs(xScale(s.x + s.r) - cx);
+                      const ry = Math.abs(yScale(s.y + s.r) - cy);
+                      const a1Deg = s.startAngleDeg ?? 0;
+                      const a2Deg = s.endAngleDeg ?? 90;
+                      const sweepDeg = a2Deg - a1Deg;
+                      const a1 = (a1Deg * Math.PI) / 180;
+                      const a2 = (a2Deg * Math.PI) / 180;
+                      const x1 = cx + rx * Math.cos(a1);
+                      const y1 = cy - ry * Math.sin(a1);
+                      const x2 = cx + rx * Math.cos(a2);
+                      const y2 = cy - ry * Math.sin(a2);
+                      const largeArc = Math.abs(sweepDeg) > 180 ? 1 : 0;
+                      const sweepFlag = sweepDeg >= 0 ? 0 : 1;
+                      const sectorD = `M ${cx.toFixed(2)} ${cy.toFixed(2)} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${rx.toFixed(2)} ${ry.toFixed(2)} 0 ${largeArc} ${sweepFlag} ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
+                      return (
+                        <path
+                          key={`shape-${idx}`}
+                          d={sectorD}
+                          fill={fillAttr}
+                          fillOpacity={1}
+                          stroke={s.color}
+                          strokeOpacity={1}
+                          strokeWidth={s.strokeWidth || 2}
+                          strokeDasharray={s.dashed ? "5 4" : undefined}
+                          strokeLinejoin="round"
+                        />
+                      );
+                    }
                     if (s.type === "ellipse" && s.rx && s.ry) {
                       const cx = xScale(s.x);
                       const cy = yScale(s.y);
@@ -1346,6 +1451,9 @@ export function MathCanvasView({
                       const x2 = xScale(s.x + s.width);
                       const y1 = yScale(s.y + s.height);
                       const y2 = yScale(s.y);
+                      const cornerPx = s.cornerRadius
+                        ? Math.abs(xScale(s.x + s.cornerRadius) - x1)
+                        : undefined;
                       return (
                         <rect
                           key={`shape-${idx}`}
@@ -1353,6 +1461,8 @@ export function MathCanvasView({
                           y={Math.min(y1, y2)}
                           width={Math.abs(x2 - x1)}
                           height={Math.abs(y2 - y1)}
+                          rx={cornerPx}
+                          ry={cornerPx}
                           fill={fillAttr}
                           fillOpacity={1}
                           stroke={s.color}
@@ -1383,18 +1493,23 @@ export function MathCanvasView({
                     return null;
                   })}
 
-                  {/* Solid Shaded Areas under Math.js Functions */}
-                  {sampledFunctions.map(({ fn, areaPaths }, idx) =>
-                    areaPaths.map((ad, aIdx) => (
+                  {/* Solid / Patterned Shaded Areas under or between Math.js Functions */}
+                  {sampledFunctions.map(({ fn, areaPaths }, idx) => {
+                    const areaFill = resolveFillAttribute(
+                      fn.fillColor || fn.color,
+                      fn.fillPattern,
+                      patternMap
+                    );
+                    return areaPaths.map((ad, aIdx) => (
                       <path
                         key={`fn-area-${idx}-${aIdx}`}
                         d={ad}
-                        fill={fn.fillColor || fn.color}
+                        fill={areaFill}
                         fillOpacity={1}
                         stroke="none"
                       />
-                    ))
-                  )}
+                    ));
+                  })}
 
                   {/* Sampled Math.js Function Curves */}
                   {sampledFunctions.map(({ fn, d }, idx) =>
@@ -1434,6 +1549,11 @@ export function MathCanvasView({
                           strokeDasharray={curveSpec.dashed ? "6 4" : undefined}
                           strokeLinecap="round"
                           strokeLinejoin="round"
+                          markerStart={
+                            curveSpec.arrowStart && markerId
+                              ? `url(#${markerId})`
+                              : undefined
+                          }
                           markerEnd={
                             curveSpec.arrowEnd && markerId
                               ? `url(#${markerId})`
@@ -1527,6 +1647,54 @@ export function MathCanvasView({
 
                 {/* Crisp Inline Labels & Annotation Anchor Dots */}
                 <g pointerEvents="none">
+                  {canvas.boards?.map((board, bIdx) => {
+                    if (!board.label) return null;
+                    const bx1 = xScale(board.x);
+                    const bx2 = xScale(board.x + board.width);
+                    const by1 = yScale(board.y + board.height);
+                    const by2 = yScale(board.y);
+                    const centerX = (bx1 + bx2) / 2;
+                    const topY = Math.min(by1, by2) - (board.colLabels ? 24 : 9);
+                    return (
+                      <text
+                        key={`board-lbl-${bIdx}`}
+                        x={centerX}
+                        y={topY}
+                        textAnchor="middle"
+                        fontSize="12"
+                        fontWeight="600"
+                        fill={board.borderColor || "#1F1E1D"}
+                        stroke="#FFFFFF"
+                        strokeWidth={3.5}
+                        paintOrder="stroke"
+                      >
+                        {board.label}
+                      </text>
+                    );
+                  })}
+
+                  {shapeDetails.map(({ shape: s }, idx) => {
+                    if (!s.label) return null;
+                    const anchor = getShapeLabelAnchor(s);
+                    if (!anchor) return null;
+                    return (
+                      <text
+                        key={`shape-lbl-${idx}`}
+                        x={xScale(anchor.x)}
+                        y={yScale(anchor.y) + 4}
+                        textAnchor="middle"
+                        fontSize="11.5"
+                        fontWeight="600"
+                        fill={s.color}
+                        stroke="#FFFFFF"
+                        strokeWidth={3.5}
+                        paintOrder="stroke"
+                      >
+                        {s.label}
+                      </text>
+                    );
+                  })}
+
                   {computedAngles.map((ang, idx) =>
                     ang.degreeText ? (
                       <text
@@ -1700,7 +1868,7 @@ export function MathCanvasView({
                       key={`ann-${idx}`}
                       className={`absolute leading-tight whitespace-nowrap ${sizeClass} ${
                         ann.background !== false
-                          ? "bg-white px-1.5 py-0.5 rounded-md"
+                          ? "px-1.5 py-0.5 rounded-md"
                           : ""
                       }`}
                       style={{
@@ -1708,6 +1876,9 @@ export function MathCanvasView({
                         top: `${topPct}%`,
                         transform: transformStr,
                         color: ann.color,
+                        ...(ann.background !== false
+                          ? { backgroundColor: canvas.backgroundColor || "#FFFFFF" }
+                          : {}),
                       }}
                     >
                       <MathLatexLabel

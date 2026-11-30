@@ -22,15 +22,21 @@ export const MathLatexLabel = React.memo(function MathLatexLabel({
     const el = containerRef.current;
     if (!el || !isLatex) return;
 
+    const sanitized = content
+      .trim()
+      .replace(/^\$\$([\s\S]*)\$\$$/, "$1")
+      .replace(/^\$([\s\S]*)\$$/, "$1")
+      .trim();
+
     try {
-      katex.render(content, el, {
+      katex.render(sanitized, el, {
         throwOnError: false,
         displayMode,
         strict: false,
         trust: false,
       });
     } catch {
-      el.textContent = content;
+      el.textContent = sanitized;
     }
   }, [content, isLatex, displayMode]);
 
