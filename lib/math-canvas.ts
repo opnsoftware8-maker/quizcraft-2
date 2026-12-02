@@ -1,9 +1,51 @@
+/**
+ * Fields that make any 2D item "live":
+ * - step / untilStep: show the item only while the teaching step is in range
+ * - bind: ["field=expr", ...] re-computes numeric fields every frame from
+ *   slider parameters and the animation clock T (e.g. "x=v*cos(a)*T").
+ */
+export interface MathDynamicFields {
+  step?: number;
+  untilStep?: number;
+  bind?: string[];
+}
+
+export interface MathParamSpec {
+  name: string;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  unit?: string;
+}
+
+export interface MathAnimationSpec {
+  durationSec: number;
+  tMin: number;
+  tMax: number;
+  loop: boolean;
+  autoplay: boolean;
+}
+
+export interface MathStepSpec {
+  title: string;
+  description?: string;
+}
+
+export interface MathReadoutSpec {
+  label: string;
+  expr: string;
+  unit?: string;
+  decimals: number;
+}
+
 export type MathGridMode = "invisible" | "faint" | "axes";
 export type MathCanvasHeight = "compact" | "standard" | "tall";
 export type MathFillPattern = "solid" | "hatched" | "dots" | "crosshatch";
 export type MathFunctionKind = "cartesian" | "parametric" | "polar";
 
-export interface MathFunctionSpec {
+export interface MathFunctionSpec extends MathDynamicFields {
   kind?: MathFunctionKind;
   expr: string;
   xExpr?: string;
@@ -29,7 +71,7 @@ export interface MathCurvePoint {
   y: number;
 }
 
-export interface MathCurveSpec {
+export interface MathCurveSpec extends MathDynamicFields {
   points: MathCurvePoint[];
   smooth?: boolean;
   closed?: boolean;
@@ -46,7 +88,7 @@ export interface MathCurveSpec {
   label?: string;
 }
 
-export interface MathLineSpec {
+export interface MathLineSpec extends MathDynamicFields {
   x1: number;
   y1: number;
   x2: number;
@@ -59,7 +101,7 @@ export interface MathLineSpec {
   label?: string;
 }
 
-export interface MathShapeSpec {
+export interface MathShapeSpec extends MathDynamicFields {
   type: "circle" | "rect" | "ellipse" | "polygon" | "regularPolygon" | "sector";
   x: number;
   y: number;
@@ -84,7 +126,7 @@ export interface MathShapeSpec {
   label?: string;
 }
 
-export interface MathPointSpec {
+export interface MathPointSpec extends MathDynamicFields {
   x: number;
   y: number;
   color: string;
@@ -93,7 +135,7 @@ export interface MathPointSpec {
   label?: string;
 }
 
-export interface MathAnnotationSpec {
+export interface MathAnnotationSpec extends MathDynamicFields {
   x: number;
   y: number;
   content: string;
@@ -106,7 +148,7 @@ export interface MathAnnotationSpec {
   dotColor?: string;
 }
 
-export interface MathAngleSpec {
+export interface MathAngleSpec extends MathDynamicFields {
   vertex: MathCurvePoint;
   p1?: MathCurvePoint;
   p2?: MathCurvePoint;
@@ -132,7 +174,7 @@ export interface MathBoardCellSpec {
   highlight?: string;
 }
 
-export interface MathBoardSpec {
+export interface MathBoardSpec extends MathDynamicFields {
   x: number;
   y: number;
   width: number;
@@ -280,6 +322,10 @@ export interface MathCanvasData {
   angles?: MathAngleSpec[];
   boards?: MathBoardSpec[];
   scene3d?: MathScene3DSpec;
+  params?: MathParamSpec[];
+  animation?: MathAnimationSpec;
+  steps?: MathStepSpec[];
+  readouts?: MathReadoutSpec[];
   summary?: string;
 }
 
@@ -287,6 +333,12 @@ const EMOJI_STRIP_REGEX =
   /(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)|[\u{1F1E6}-\u{1F1FF}]|[\u2600-\u27BF]\uFE0F?|\d\uFE0F?\u20E3|\uFE0F/gu;
 
 function cleanText(val: unknown, fallback = ""): string {
+  if (typeof val === "number") {
+    return Number.isFinite(val) ? String(val) : fallback;
+  }
+  if (typeof val === "boolean") {
+    return String(val);
+  }
   if (typeof val !== "string") return fallback;
   return val.replace(EMOJI_STRIP_REGEX, "").trim() || fallback;
 }
@@ -422,6 +474,124 @@ const VALID_SOLID_KINDS = new Set<Math3DSolidKind>([
   "polyhedron",
 ]);
 
+const MAX_EXPR_LENGTH = 200;
+const MAX_BIND_PER_ITEM = 8;
+
+const RESERVED_PARAM_NAMES = new Set(
+  [
+    "x","y","z","t","T","theta","pi","PI","e","E","i","Infinity","NaN",
+    "true","false","null","undefined","sin","cos","tan","asin","acos","atan","atan2",
+    "sinh","cosh","tanh","sqrt","cbrt","abs","log","log10","log2","exp","pow","min",
+    "max","sum","mean","mod","floor","ceil","round","sign","fix","gcd","lcm","det",
+    "inv","dot","cross","norm","size","map","filter","sort","range","number","string",
+    "boolean","matrix","unit","to","in","and","or","not","xor","end","function","if",
+    "else","import","createUnit","evaluate","parse","compile","simplify","derivative",
+  ]
+);
+
+export function isValidParamName(name: string): boolean {
+  return /^[A-Za-z][A-Za-z0-9_]{0,11}$/.test(name) && !RESERVED_PARAM_NAMES.has(name);
+}
+
+function extractDyn(obj: Record<string, unknown>): MathDynamicFields {
+  const out: MathDynamicFields = {};
+  const step = toFiniteNumber(obj.step);
+  if (step !== null && step >= 1) out.step = Math.min(50, Math.round(step));
+  const untilStep = toFiniteNumber(obj.untilStep);
+  if (untilStep !== null && untilStep >= 1) {
+    out.untilStep = Math.min(51, Math.round(untilStep));
+  }
+  if (Array.isArray(obj.bind)) {
+    const bind = obj.bind
+      .filter((b): b is string => typeof b === "string")
+      .map((b) => b.trim())
+      .filter((b) => b.length <= MAX_EXPR_LENGTH && /^[A-Za-z0-9_.]+\s*=[^=]/.test(b))
+      .slice(0, MAX_BIND_PER_ITEM);
+    if (bind.length > 0) out.bind = bind;
+  }
+  return out;
+}
+
+function normalizeParams(raw: unknown): MathParamSpec[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: MathParamSpec[] = [];
+  const seen = new Set<string>();
+  for (const p of raw.slice(0, 6)) {
+    if (!p || typeof p !== "object") continue;
+    const o = p as Record<string, unknown>;
+    const name = typeof o.name === "string" ? o.name.trim() : "";
+    if (!isValidParamName(name) || seen.has(name)) continue;
+    const min = toFiniteNumber(o.min) ?? 0;
+    let max = toFiniteNumber(o.max) ?? min + 10;
+    if (max <= min) max = min + 1;
+    const rawStep = toFiniteNumber(o.step);
+    const step = rawStep && rawStep > 0 ? rawStep : (max - min) / 100;
+    const value = Math.min(max, Math.max(min, toFiniteNumber(o.value) ?? min));
+    seen.add(name);
+    out.push({
+      name,
+      label: cleanText(o.label, name),
+      min,
+      max,
+      step,
+      value,
+      ...(cleanText(o.unit) ? { unit: cleanText(o.unit) } : {}),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function normalizeAnimation(raw: unknown): MathAnimationSpec | undefined {
+  if (!raw) return undefined;
+  const o = (typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const tMin = toFiniteNumber(o.tMin) ?? 0;
+  let tMax = toFiniteNumber(o.tMax) ?? tMin + 10;
+  if (tMax <= tMin) tMax = tMin + 10;
+  return {
+    durationSec: Math.max(1, Math.min(60, toFiniteNumber(o.durationSec) ?? 6)),
+    tMin,
+    tMax,
+    loop: o.loop !== false,
+    autoplay: Boolean(o.autoplay),
+  };
+}
+
+function normalizeSteps(raw: unknown): MathStepSpec[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: MathStepSpec[] = [];
+  for (const st of raw.slice(0, 12)) {
+    if (!st || typeof st !== "object") continue;
+    const o = st as Record<string, unknown>;
+    const title = cleanText(o.title);
+    const description = cleanText(o.description);
+    if (!title && !description) continue;
+    out.push({
+      title: title || description.slice(0, 40),
+      ...(description && title ? { description } : {}),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function normalizeReadouts(raw: unknown): MathReadoutSpec[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: MathReadoutSpec[] = [];
+  for (const r of raw.slice(0, 6)) {
+    if (!r || typeof r !== "object") continue;
+    const o = r as Record<string, unknown>;
+    const expr = cleanText(o.expr);
+    const label = cleanText(o.label);
+    if (!expr || !label || expr.length > MAX_EXPR_LENGTH) continue;
+    out.push({
+      label,
+      expr,
+      ...(cleanText(o.unit) ? { unit: cleanText(o.unit) } : {}),
+      decimals: Math.max(0, Math.min(6, Math.round(toFiniteNumber(o.decimals) ?? 2))),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 export function resolveBoardCells(
   board: MathBoardSpec
 ): Map<string, MathBoardCellSpec> {
@@ -505,6 +675,7 @@ export function normalizeMathCanvasToolArgs(
       const fnFillPattern = cleanPattern(obj.fillPattern);
 
       functions.push({
+        ...extractDyn(obj),
         kind,
         expr: expr || (kind === "polar" ? rExpr : `${xExpr};${yExpr}`),
         ...(xExpr ? { xExpr } : {}),
@@ -548,6 +719,7 @@ export function normalizeMathCanvasToolArgs(
       const rawColor = obj.color ?? obj.stroke ?? obj.strokeColor;
       const rawFill = obj.fill ?? obj.fillColor;
       curves.push({
+        ...extractDyn(obj),
         points: pts,
         smooth,
         closed,
@@ -564,7 +736,7 @@ export function normalizeMathCanvasToolArgs(
         showAngles:
           obj.showAngles !== undefined ? Boolean(obj.showAngles) : defaultShowAngles,
         showVertices: Boolean(obj.showVertices),
-        label: cleanText(obj.label) || undefined,
+        label: cleanText(obj.label ?? obj.text ?? obj.content) || undefined,
       });
     }
   }
@@ -581,6 +753,7 @@ export function normalizeMathCanvasToolArgs(
       if (x1 === null || y1 === null || x2 === null || y2 === null) continue;
       const rawColor = obj.color ?? obj.stroke ?? obj.strokeColor;
       lines.push({
+        ...extractDyn(obj),
         x1,
         y1,
         x2,
@@ -590,7 +763,7 @@ export function normalizeMathCanvasToolArgs(
         dashed: Boolean(obj.dashed),
         arrowStart: Boolean(obj.arrowStart),
         arrowEnd: Boolean(obj.arrowEnd),
-        label: cleanText(obj.label) || undefined,
+        label: cleanText(obj.label ?? obj.text ?? obj.content) || undefined,
       });
     }
   }
@@ -618,6 +791,7 @@ export function normalizeMathCanvasToolArgs(
         ? cleanColor(rawFill, "#E0F2FE")
         : undefined;
       const common = {
+        ...extractDyn(obj),
         color: cleanColor(rawColor, "#0284C7"),
         ...(commonFill ? { fill: commonFill } : {}),
         fillOpacity: forceOpaqueOpacity(),
@@ -626,7 +800,7 @@ export function normalizeMathCanvasToolArgs(
           : {}),
         dashed: Boolean(obj.dashed),
         strokeWidth: toFiniteNumber(obj.strokeWidth) ?? 2,
-        label: cleanText(obj.label) || undefined,
+        label: cleanText(obj.label ?? obj.text ?? obj.content) || undefined,
       };
 
       if (type === "polygon") {
@@ -724,6 +898,7 @@ export function normalizeMathCanvasToolArgs(
       const y = toFiniteNumber(obj.y);
       if (x === null || y === null) continue;
       points.push({
+        ...extractDyn(obj),
         x,
         y,
         color: cleanColor(obj.color, "#DC2626"),
@@ -731,7 +906,7 @@ export function normalizeMathCanvasToolArgs(
         ...(toFiniteNumber(obj.radius)
           ? { radius: Math.max(2, Math.min(12, toFiniteNumber(obj.radius)!)) }
           : {}),
-        label: cleanText(obj.label) || undefined,
+        label: cleanText(obj.label ?? obj.text ?? obj.content) || undefined,
       });
     }
   }
@@ -743,7 +918,7 @@ export function normalizeMathCanvasToolArgs(
       const obj = a as Record<string, unknown>;
       const x = toFiniteNumber(obj.x);
       const y = toFiniteNumber(obj.y);
-      const content = cleanText(obj.content);
+      const content = cleanText(obj.content ?? obj.text ?? obj.label);
       if (x === null || y === null || !content) continue;
       const align =
         obj.align === "left" || obj.align === "right" ? obj.align : "center";
@@ -751,6 +926,7 @@ export function normalizeMathCanvasToolArgs(
         obj.fontSize === "sm" || obj.fontSize === "lg" ? obj.fontSize : "md";
       const color = cleanColor(obj.color, "#1F1E1D");
       annotations.push({
+        ...extractDyn(obj),
         x,
         y,
         content,
@@ -786,6 +962,7 @@ export function normalizeMathCanvasToolArgs(
         continue;
       }
       angles.push({
+        ...extractDyn(obj),
         vertex,
         ...(p1 ? { p1 } : {}),
         ...(p2 ? { p2 } : {}),
@@ -811,6 +988,7 @@ export function normalizeMathCanvasToolArgs(
   }
 
   const boards: MathBoardSpec[] = [];
+  let rejectedEmptyTable = false;
   if (Array.isArray(args.boards)) {
     for (const b of args.boards.slice(0, 10)) {
       if (!b || typeof b !== "object") continue;
@@ -841,11 +1019,24 @@ export function normalizeMathCanvasToolArgs(
             : (rawStyle as MathBoardSpec["style"])
           : "grid";
 
-      const rowLabels = Array.isArray(obj.rowLabels)
-        ? obj.rowLabels.slice(0, rows).map((v) => cleanText(v, ""))
+      const rawColLabels = Array.isArray(obj.colLabels)
+        ? obj.colLabels
+        : Array.isArray(obj.headers)
+          ? obj.headers
+          : Array.isArray(obj.columns)
+            ? obj.columns
+            : undefined;
+      const rawRowLabels = Array.isArray(obj.rowLabels)
+        ? obj.rowLabels
+        : Array.isArray(obj.rowsLabels)
+          ? obj.rowsLabels
+          : undefined;
+
+      const rowLabels = rawRowLabels
+        ? rawRowLabels.slice(0, rows).map((v) => cleanText(v, ""))
         : undefined;
-      const colLabels = Array.isArray(obj.colLabels)
-        ? obj.colLabels.slice(0, cols).map((v) => cleanText(v, ""))
+      let colLabels = rawColLabels
+        ? rawColLabels.slice(0, cols).map((v) => cleanText(v, ""))
         : undefined;
 
       const cells: MathBoardCellSpec[] = [];
@@ -853,18 +1044,21 @@ export function normalizeMathCanvasToolArgs(
         for (const cell of obj.cells.slice(0, 512)) {
           if (!cell || typeof cell !== "object") continue;
           const cObj = cell as Record<string, unknown>;
-          const row = toFiniteNumber(cObj.row);
-          const col = toFiniteNumber(cObj.col);
+          const row = toFiniteNumber(cObj.row ?? cObj.r);
+          const col = toFiniteNumber(cObj.col ?? cObj.c);
           if (row === null || col === null) continue;
           const rIdx = Math.round(row);
           const cIdx = Math.round(col);
           if (rIdx < 0 || rIdx >= rows || cIdx < 0 || cIdx >= cols) continue;
           const rawCellFill = cObj.fill ?? cObj.fillColor ?? cObj.backgroundColor;
+          const cellText = cleanText(
+            cObj.text ?? cObj.value ?? cObj.label ?? cObj.content
+          );
           cells.push({
             row: rIdx,
             col: cIdx,
             ...(rawCellFill ? { fill: cleanColor(rawCellFill, "#E2E8F0") } : {}),
-            ...(cleanText(cObj.text) ? { text: cleanText(cObj.text) } : {}),
+            ...(cellText ? { text: cellText } : {}),
             ...(cObj.textColor
               ? { textColor: cleanColor(cObj.textColor, "#1F1E1D") }
               : {}),
@@ -874,9 +1068,48 @@ export function normalizeMathCanvasToolArgs(
               : {}),
           });
         }
+      } else if (Array.isArray(obj.data) || Array.isArray(obj.values)) {
+        const gridData = (Array.isArray(obj.data) ? obj.data : obj.values) as unknown[];
+        for (let rIdx = 0; rIdx < Math.min(rows, gridData.length); rIdx++) {
+          const rowArr = gridData[rIdx];
+          if (!Array.isArray(rowArr)) continue;
+          for (let cIdx = 0; cIdx < Math.min(cols, rowArr.length); cIdx++) {
+            const cellText = cleanText(rowArr[cIdx]);
+            if (cellText) {
+              cells.push({ row: rIdx, col: cIdx, text: cellText });
+            }
+          }
+        }
+      }
+
+      // If style is "table" with headerRow and colLabels, move colLabels into row 0 when row 0 has no text
+      if (
+        style === "table" &&
+        obj.headerRow !== false &&
+        colLabels &&
+        colLabels.some(Boolean) &&
+        !cells.some((c) => c.row === 0 && Boolean(c.text))
+      ) {
+        for (let cIdx = 0; cIdx < Math.min(cols, colLabels.length); cIdx++) {
+          const lbl = colLabels[cIdx];
+          if (lbl) {
+            cells.push({ row: 0, col: cIdx, text: lbl, bold: true });
+          }
+        }
+        colLabels = undefined;
+      }
+
+      // Reject empty broken "table" boards that contain zero data cells
+      const hasBodyContent = cells.some(
+        (c) => (rows <= 1 || c.row >= 1) && Boolean(c.text || c.fill || c.highlight)
+      );
+      if (style === "table" && !hasBodyContent) {
+        rejectedEmptyTable = true;
+        continue;
       }
 
       boards.push({
+        ...extractDyn(obj),
         x,
         y,
         width,
@@ -1142,6 +1375,21 @@ export function normalizeMathCanvasToolArgs(
     return null;
   }
 
+  if (
+    rejectedEmptyTable &&
+    boards.length === 0 &&
+    functions.length === 0 &&
+    curves.length === 0 &&
+    lines.length === 0 &&
+    points.length === 0 &&
+    annotations.length === 0 &&
+    angles.length === 0 &&
+    !scene3d &&
+    shapes.every((s) => !s.label && !s.fill)
+  ) {
+    return null;
+  }
+
   // Auto-fit coordinate bounds when omitted by the caller
   if (
     rawXMin === null ||
@@ -1233,6 +1481,11 @@ export function normalizeMathCanvasToolArgs(
 
   const xSpan = xMax - xMin;
   const ySpan = yMax - yMin;
+  const params = normalizeParams(args.params);
+  const animation = normalizeAnimation(args.animation);
+  const steps = normalizeSteps(args.steps);
+  const readouts = normalizeReadouts(args.readouts);
+
   const spanRatio = xSpan / ySpan;
   const hasGeometryOrBoards =
     shapes.length > 0 || angles.length > 0 || boards.length > 0;
@@ -1271,6 +1524,10 @@ export function normalizeMathCanvasToolArgs(
     ...(angles.length > 0 ? { angles } : {}),
     ...(boards.length > 0 ? { boards } : {}),
     ...(scene3d ? { scene3d } : {}),
+    ...(params ? { params } : {}),
+    ...(animation ? { animation } : {}),
+    ...(steps ? { steps } : {}),
+    ...(readouts ? { readouts } : {}),
     ...(summary ? { summary } : {}),
   };
 }

@@ -207,10 +207,33 @@ const renderMistakeReviewDeclaration: FunctionDeclaration = {
   },
 };
 
+const dynStepProps = {
+  step: {
+    type: Type.NUMBER,
+    description:
+      "Optional teaching step (1-based). The item is shown only once the learner reaches this step. Omit to show it from the start.",
+  },
+  untilStep: {
+    type: Type.NUMBER,
+    description:
+      "Optional: hide the item again when the learner reaches this step (use to replace an earlier drawing).",
+  },
+};
+
+const dynBindProps = {
+  ...dynStepProps,
+  bind: {
+    type: Type.ARRAY,
+    description:
+      "Optional live formulas that move/resize this item. Each string is 'field=expression' using slider parameter names and the animation clock T, e.g. 'x=v*cos(a)*T', 'y=v*sin(a)*T-4.9*T^2'. The static field values are still required as the starting pose. Only numeric fields can be bound (points: x,y,radius; lines: x1,y1,x2,y2; shapes: x,y,r,rx,ry,width,height,rotationDeg,startAngleDeg,endAngleDeg; curves/polygon vertices: 'points.0.x'; angles: startAngleDeg,endAngleDeg,'vertex.x','p1.y'; annotations: x,y). Text in 'label' or annotation 'content' may embed live numbers as @{expression|decimals}, e.g. 'v = @{v|1} m/s'.",
+    items: { type: Type.STRING },
+  },
+};
+
 const renderMathCanvasDeclaration: FunctionDeclaration = {
   name: "render_math_canvas",
   description:
-    "Render an interactive, zoomable invisible or gridded X-Y canvas for plotting graphs/curves, drawing lines/vectors, filling solid opaque colors & patterns, building structured math tables/grids/matrices, annotating angles & degrees, and projecting 3D geometry & surfaces. Call whenever the user asks about mathematics, geometry, graphs, tables/grids, drawings with colors/lines, triangles/angles, 3D shapes or surfaces, physics, vectors, matrices, fractions layout, or spatial diagrams.",
+    "Render an interactive, zoomable invisible or gridded X-Y canvas for plotting graphs/curves, drawing lines/vectors, filling solid opaque colors & patterns, building math grids/matrices/value tables (with populated cells), annotating angles & degrees, and projecting 3D geometry & surfaces. Can also act as an interactive teaching simulation: learner sliders (params), a play/pause time clock (animation), step-by-step reveal (steps), live formulas that move objects (bind) and live computed values (readouts). Call for mathematics, geometry, graphs, drawings with colors/lines, triangles/angles, 3D shapes or surfaces, physics, vectors, matrices, fractions layout, spatial diagrams, or simulations. For text/history timelines or prose comparison tables, use render_data_table instead.",
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -281,6 +304,7 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
         items: {
           type: Type.OBJECT,
           properties: {
+            ...dynStepProps,
             kind: { type: Type.STRING, description: "'cartesian' (default), 'parametric', or 'polar'." },
             expr: {
               type: Type.STRING,
@@ -310,6 +334,7 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
         items: {
           type: Type.OBJECT,
           properties: {
+            ...dynBindProps,
             points: {
               type: Type.ARRAY,
               description: "Ordered (x, y) points along the curve or polygon.",
@@ -344,6 +369,7 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
         items: {
           type: Type.OBJECT,
           properties: {
+            ...dynBindProps,
             x1: { type: Type.NUMBER },
             y1: { type: Type.NUMBER },
             x2: { type: Type.NUMBER },
@@ -364,6 +390,7 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
         items: {
           type: Type.OBJECT,
           properties: {
+            ...dynBindProps,
             type: { type: Type.STRING, description: "'circle', 'rect', 'sector', 'ellipse', 'polygon', or 'regularPolygon'." },
             x: { type: Type.NUMBER, description: "Center x (circle/sector/ellipse/regularPolygon) or bottom-left x (rect)." },
             y: { type: Type.NUMBER, description: "Center y (circle/sector/ellipse/regularPolygon) or bottom-left y (rect)." },
@@ -406,6 +433,7 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
         items: {
           type: Type.OBJECT,
           properties: {
+            ...dynBindProps,
             vertex: {
               type: Type.OBJECT,
               properties: { x: { type: Type.NUMBER }, y: { type: Type.NUMBER } },
@@ -438,18 +466,19 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
       },
       boards: {
         type: Type.ARRAY,
-        description: "Structured grids, mathematical tables, colored cell grids, Punnett squares, truth tables, or bracketed matrices drawn directly on the canvas.",
+        description: "Structured math grids, colored cell grids, Punnett squares, truth tables, bracketed matrices, or small math value tables. Do NOT use for prose/history timelines or empty tables (use render_data_table for text tables). Every table cell must be populated via cells, and cols must match the actual number of columns.",
         items: {
           type: Type.OBJECT,
           properties: {
+            ...dynBindProps,
             x: { type: Type.NUMBER, description: "Bottom-left X (defaults to 0)." },
             y: { type: Type.NUMBER, description: "Bottom-left Y (defaults to 0)." },
             width: { type: Type.NUMBER, description: "Width in coordinate units (defaults to cols)." },
             height: { type: Type.NUMBER, description: "Height in coordinate units (defaults to rows)." },
-            rows: { type: Type.NUMBER },
-            cols: { type: Type.NUMBER },
+            rows: { type: Type.NUMBER, description: "Total rows (including header row if style:'table')." },
+            cols: { type: Type.NUMBER, description: "Total columns (must match colLabels length if colLabels is given)." },
             style: { type: Type.STRING, description: "'grid', 'table', 'matrix' (with [ ] brackets), or 'checker'." },
-            headerRow: { type: Type.BOOLEAN, description: "Style row 0 as a table header row." },
+            headerRow: { type: Type.BOOLEAN, description: "Style row 0 as a header row (put header text in cells with row:0)." },
             headerFill: { type: Type.STRING },
             headerTextColor: { type: Type.STRING },
             striped: { type: Type.BOOLEAN, description: "Alternate row shading for readability." },
@@ -459,18 +488,18 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
             gridLineColor: { type: Type.STRING },
             showCoordinates: { type: Type.BOOLEAN },
             rowLabels: { type: Type.ARRAY, items: { type: Type.STRING } },
-            colLabels: { type: Type.ARRAY, items: { type: Type.STRING } },
+            colLabels: { type: Type.ARRAY, description: "Labels shown outside above the grid/matrix (not needed when row 0 already has header cells).", items: { type: Type.STRING } },
             label: { type: Type.STRING, description: "Optional title displayed above the grid/table." },
             cells: {
               type: Type.ARRAY,
-              description: "Custom solid-colored cells, text values, or highlighted borders at (row 0..rows-1 from top, col 0..cols-1 from left).",
+              description: "Cell contents at 0-based (row 0..rows-1 from top, col 0..cols-1 from left). Required for tables so cells are not blank.",
               items: {
                 type: Type.OBJECT,
                 properties: {
-                  row: { type: Type.NUMBER },
-                  col: { type: Type.NUMBER },
-                  fill: { type: Type.STRING },
-                  text: { type: Type.STRING },
+                  row: { type: Type.NUMBER, description: "0-based row index from top (0..rows-1)." },
+                  col: { type: Type.NUMBER, description: "0-based column index from left (0..cols-1)." },
+                  fill: { type: Type.STRING, description: "Solid cell background color." },
+                  text: { type: Type.STRING, description: "Visible text inside this cell." },
                   textColor: { type: Type.STRING },
                   bold: { type: Type.BOOLEAN },
                   highlight: { type: Type.STRING },
@@ -592,6 +621,7 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
         items: {
           type: Type.OBJECT,
           properties: {
+            ...dynBindProps,
             x: { type: Type.NUMBER },
             y: { type: Type.NUMBER },
             color: { type: Type.STRING },
@@ -608,6 +638,7 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
         items: {
           type: Type.OBJECT,
           properties: {
+            ...dynBindProps,
             x: { type: Type.NUMBER },
             y: { type: Type.NUMBER },
             content: { type: Type.STRING },
@@ -620,6 +651,64 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
             dotColor: { type: Type.STRING },
           },
           required: ["x", "y", "content"],
+        },
+      },
+      params: {
+        type: Type.ARRAY,
+        description:
+          "Up to 6 learner-adjustable sliders (e.g. launch angle, mass, a coefficient). Each name is a short identifier (letters/digits/_, max 12 chars; NOT x, y, t, T, theta, e, pi or a math function name). Use the name inside functions' expressions and bind formulas.",
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            name: { type: Type.STRING, description: "Identifier used in formulas, e.g. 'v', 'a', 'm', 'k'." },
+            label: { type: Type.STRING, description: "Learner-facing label, e.g. 'Initial speed'." },
+            min: { type: Type.NUMBER },
+            max: { type: Type.NUMBER },
+            step: { type: Type.NUMBER },
+            value: { type: Type.NUMBER, description: "Starting value." },
+            unit: { type: Type.STRING, description: "Optional unit text, e.g. 'm/s', 'deg'." },
+          },
+          required: ["name", "min", "max", "value"],
+        },
+      },
+      animation: {
+        type: Type.OBJECT,
+        description:
+          "Adds a play/pause timeline. The clock variable T runs from tMin to tMax over durationSec seconds and can be used in functions and bind formulas. Set xMin/xMax/yMin/yMax explicitly so moving objects stay inside the view.",
+        properties: {
+          durationSec: { type: Type.NUMBER, description: "Real seconds for one playback (1-60, default 6)." },
+          tMin: { type: Type.NUMBER, description: "Clock start (default 0)." },
+          tMax: { type: Type.NUMBER, description: "Clock end, e.g. total flight time in seconds." },
+          loop: { type: Type.BOOLEAN, description: "Default true." },
+          autoplay: { type: Type.BOOLEAN, description: "Default false." },
+        },
+      },
+      steps: {
+        type: Type.ARRAY,
+        description:
+          "Up to 12 explanation steps with Back/Next buttons. Items with matching step/untilStep appear progressively.",
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            description: { type: Type.STRING, description: "1-2 short sentences." },
+          },
+          required: ["title"],
+        },
+      },
+      readouts: {
+        type: Type.ARRAY,
+        description:
+          "Up to 6 live computed values shown beside the diagram (e.g. range, energy, period).",
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            label: { type: Type.STRING },
+            expr: { type: Type.STRING, description: "Math.js expression using params and T, e.g. 'v^2*sin(2*a*pi/180)/9.8'." },
+            unit: { type: Type.STRING },
+            decimals: { type: Type.NUMBER },
+          },
+          required: ["label", "expr"],
         },
       },
       summary: {
@@ -796,8 +885,8 @@ export async function POST(req: NextRequest) {
   2. Extract every **Variable** and its value from the user's message.
   3. ALWAYS call the \`calculate_math\` tool to perform the exact calculation with Math.js (never do mental arithmetic for non-trivial calculations).
   4. Show the formula, the extracted variables, the substitution step, and the exact verified result clearly.
-- STRUCTURED TABLE CARDS (AUTOMATIC ON COMPARISON & LIST/OBJECT DATA):
-  - Whenever you compare 2+ items, concepts, formulas, options, specs, pros/cons, or organize structured object/list data or pasted data blocks, AUTOMATICALLY call the \`render_data_table\` tool to emit a structured Table Card in the chat.
+- STRUCTURED TABLE CARDS (AUTOMATIC ON COMPARISON, TIMELINE TEXT & LIST/OBJECT DATA):
+  - Whenever you compare 2+ items, concepts, formulas, historical eras/timelines, options, specs, pros/cons, or organize structured object/list data, AUTOMATICALLY call the \`render_data_table\` tool to emit a structured Table Card in the chat (do NOT draw text/history tables on \`render_math_canvas\`).
   - Ensure every row's \`values\` array matches the exact length and order of \`columns\`, with concise, readable cell text (never include emojis).
   - After calling \`render_data_table\`, do NOT repeat or duplicate the exact same table again as Markdown text—provide a brief, helpful explanation or key comparison insight around the card instead.
 - MISTAKE & QUIZ REVIEW CARD (AUTOMATIC FOR STUDY HISTORY QUIZZES / WRONG-VS-RIGHT):
@@ -805,16 +894,23 @@ export async function POST(req: NextRequest) {
 - CRITICAL ANTI-LEAK RULE (NEVER VIOLATE):
   - NEVER print or mention internal tool names (\`render_data_table\`, \`render_mistake_review\`, \`render_math_canvas\`, \`calculate_math\`), pseudo-call syntax (\`[[call:...]]\`, \`call:...(...)\`), phrases like "Calling render_data_table", or raw JSON/object arguments (\`{ "title": ... }\`, \`gridMode: 'invisible'...\`) inside your text reply. Always invoke tools strictly through function calling only.
 - INTERACTIVE INVISIBLE / COORDINATE CANVAS (\`render_math_canvas\`):
-  - Call \`render_math_canvas\` whenever the question involves **mathematics, geometry, plotting curves/graphs, drawing lines/vectors, coloring shapes/regions, structured grid/table diagrams, triangles/polygons with angles, 3D solids/surfaces/curves, physics, statistics, matrices, or fractions layout**.
+  - Call \`render_math_canvas\` for **mathematics, geometry, plotting curves/graphs, drawing lines/vectors, coloring shapes/regions, math grids/matrices/Punnett squares, triangles/polygons with angles, 3D solids/surfaces/curves, physics, statistics, or fractions layout** (never emit an empty table or undecorated blank boxes).
   - Choose \`gridMode\` deliberately:
-    - Use \`"invisible"\` for a clean blank-paper canvas controlled by hidden X-Y coordinates where you can still plot curves (\`functions\` / \`curves\`), draw lines/vectors (\`lines\`), draw & color shapes/sectors (\`shapes\`), build structured tables/grids/matrices (\`boards\`), mark angles, and project 3D geometry (\`scene3d\`).
+    - Use \`"invisible"\` for a clean blank-paper canvas controlled by hidden X-Y coordinates where you can still plot curves (\`functions\` / \`curves\`), draw lines/vectors (\`lines\`), draw & color shapes/sectors (\`shapes\`), build math grids/matrices (\`boards\`), mark angles, and project 3D geometry (\`scene3d\`).
     - Use \`"axes"\` for a full Cartesian X-Y coordinate plane with ticks, arrows, and plotted curves (\`functions\`: Cartesian \`y=f(x)\`, parametric, or polar + \`fillToY\` / \`fillToExpr\` area shading).
     - Use \`"faint"\` for subtle dotted coordinate guides.
   - Key capabilities to leverage actively:
     - **Triangles & Polygons with Angle Arcs**: When drawing triangles or polygons via \`curves\` (\`closed: true, smooth: false\`) or \`shapes\` (\`type: "polygon"\` / \`"regularPolygon"\`), \`showAngles: true\` automatically draws circular angle arcs, right-angle squares, and exact degree readouts (\`°\`) at every corner. Use \`angles\` for custom angles between intersecting rays.
     - **True 3D Math Geometry (\`scene3d\`)**: For 3D shapes (\`cube\`, \`cuboid\`, \`pyramid\`, \`prism\`, \`cone\`, \`cylinder\`, \`sphere\`, \`tetrahedron\`, \`octahedron\`, \`polyhedron\`), 3D curves (\`curves3d\`), 3D surfaces \`z = f(x, y)\` (\`surfaces3d\`), and 3D vectors (\`lines3d\`), populate \`scene3d\` so the canvas renders real Math.js 3D-projected shaded solids with hidden dashed edges and interactive 3D rotation.
-    - **Structured Tables, Grids & Matrices (\`boards\`)**: Draw crisp tables (\`style: "table"\`, \`headerRow: true\`, \`striped: true\`, \`colLabels\`, \`rowLabels\`), colored cell grids (\`style: "grid"\` or \`"checker"\`), or bracketed matrices (\`style: "matrix"\`) with arbitrary solid cell fills and text.
+    - **Math Grids, Tables & Matrices (\`boards\`)**: For grids/matrices/math tables, match \`cols\` to your columns and fill every table cell using \`cells: [{ row, col, text }]\` (never leave table cells blank or draw unrelated \`rect\` shapes over a board; for text/history tables use \`render_data_table\`).
     - **Coordinate Anchor Dots & Solid Direct Colors**: \`annotations\` automatically display a crisp coordinate marker dot at their exact \`(x, y)\` position (set \`showAnchorDot: false\` only when unneeded), and every element accepts any solid opaque CSS color (\`#hex\`, \`rgb(...)\`, \`hsl(...)\`, named colors—never use translucent alpha).
+  - **Interactive teaching simulations (proactive in any subject)**: whenever a concept involves change, motion, parameters, or multi-step reasoning (projectile motion, springs/pendulums, waves, forces, circuits as schematics, reaction/titration curves, supply-demand shifts, population growth, function transformations, geometry proofs built step by step), proactively build the live simulation right away without waiting for the user to ask:
+    - \`params\`: 1-6 sliders; use their names inside \`functions\` expressions and \`bind\` formulas. Never name a param x, y, t, T, theta, e, pi.
+    - \`animation\`: gives the clock \`T\` (tMin..tMax over durationSec; set \`autoplay: true\` when continuous motion helps demonstrate the concept). Set xMin/xMax/yMin/yMax explicitly, and set \`equalAspect: true\` for physical motion.
+    - \`bind\`: on points/lines/shapes/annotations/angles to move them, e.g. \`"x=v*cos(a*pi/180)*T"\`, \`"y=v*sin(a*pi/180)*T-4.9*T^2"\`. Always also give the starting x/y values. Use \`"@{expr|1}"\` inside labels to show live numbers.
+    - \`steps\` + per-item \`step\` / \`untilStep\`: reveal the explanation progressively (each step = one idea).
+    - \`readouts\`: live results such as range, maximum height, energy, period.
+    - Keep one clear idea per canvas, use plain solid colors, keep text labels short, and explain the takeaway in your normal reply (never describe tool arguments).
 - NATURAL READABILITY & FORMATTING:
   - Write in clear, natural, human-friendly language. Avoid cluttering responses with horizontal divider lines (\`---\`), excessive nested \`###\`/\`####\` symbols, or raw computer-code syntax in normal explanations.
   - Only use fenced code blocks (\`\`\`) when the user specifically asks for programming code.
@@ -839,22 +935,29 @@ export async function POST(req: NextRequest) {
 - การ์ดอธิบายข้อที่ผิดและเฉลย (\`render_mistake_review\` — ใช้เมื่อตรวจแบบทดสอบหรือประวัติการเรียนรู้):
   - ทุกครั้งที่ผู้ใช้แนบหรือถามถึง **แบบทดสอบ / ประวัติการเรียนรู้ / ข้อที่ทำผิดกับข้อที่ถูก** ให้ **เรียกใช้เครื่องมือ \`render_mistake_review\` เสมอ** (แทน \`render_data_table\`) เพื่อแสดงหน้าอธิบายข้อที่ผิดอย่างเป็นระเบียบว่าผิดตรงไหน สิ่งที่ถูกคืออะไร พร้อมคำอธิบายเหตุผลทีละข้อ
 - การ์ดตารางข้อมูลอัตโนมัติ (\`render_data_table\`):
-  - ทุกครั้งที่มีการเปรียบเทียบข้อมูลตั้งแต่ 2 รายการขึ้นไปที่ไม่ใช่การตรวจข้อผิดแบบทดสอบ (เช่น เปรียบเทียบสูตร แนวคิด ข้อดี-ข้อเสีย สเปก ข้อมูลสถิติ) หรือจัดโครงสร้างข้อมูลแบบ Object/List ให้ **เรียกใช้เครื่องมือ \`render_data_table\` โดยอัตโนมัติ** เพื่อส่งออกการ์ดตารางลงในแชท
+  - ทุกครั้งที่มีการเปรียบเทียบข้อมูลตั้งแต่ 2 รายการขึ้นไปที่ไม่ใช่การตรวจข้อผิดแบบทดสอบ (เช่น เปรียบเทียบสูตร แนวคิด ข้อดี-ข้อเสีย ลำดับเหตุการณ์/ไทม์ไลน์ประวัติศาสตร์ สเปก ข้อมูลสถิติ) หรือจัดโครงสร้างข้อมูลแบบ Object/List ให้ **เรียกใช้เครื่องมือ \`render_data_table\` โดยอัตโนมัติ** เพื่อส่งออกการ์ดตารางลงในแชท (ห้ามนำตารางข้อความหรือไทม์ไลน์ประวัติศาสตร์ไปวาดเป็นตารางว่างใน \`render_math_canvas\`)
   - ตรวจสอบให้ \`values\` ในทุกแถวมีจำนวนและลำดับตรงกับ \`columns\` เสมอ ข้อความในแต่ละช่องกระชับ อ่านง่าย และห้ามมีอีโมจิ
   - เมื่อเรียกใช้ \`render_data_table\` หรือ \`render_mistake_review\` แล้ว **ห้ามเขียนตาราง Markdown หรือพิมพ์ข้อความ JSON ซ้ำข้อมูลชุดเดียวกันอีก**
 - กฎเหล็กห้ามพิมพ์ชื่อเครื่องมือหรือ JSON ดิบออกมาในข้อความเด็ดขาด:
   - **ห้าม** พิมพ์คำว่า "เรียกใช้ render_data_table", "เรียกใช้ render_mistake_review", "เรียกใช้ render_math_canvas", รูปแบบ \`[[call:...]]\`, \`call:...(...)\`, ชื่อฟังก์ชันเครื่องมือ หรือก้อนอาร์กิวเมนต์/JSON (\`{ "title": ... }\`, \`gridMode: 'invisible'...\`) ออกมาในข้อความแชทโดยเด็ดขาด ต้องเรียกใช้งานผ่านระบบ function call ของเครื่องมือเท่านั้น
 - การ์ดกระดาน/แคนวาสล่องหนและพิกัด X-Y (\`render_math_canvas\`):
-  - เรียกใช้เมื่อเป็นโจทย์หรือคำขอเกี่ยวกับ **คณิตศาสตร์ การวาดกราฟ/เส้นโค้ง การตีตาราง/เมทริกซ์/กริดระบายสี การวาดเส้นและลงสีรูปทรง เรขาคณิต (สามเหลี่ยม/หลายเหลี่ยมพร้อมมุมประกอบ) ทรงเรขาคณิตหรือพื้นผิว 3D ฟิสิกส์ สถิติ เวกเตอร์ หรือเศษส่วน**
+  - เรียกใช้เมื่อเป็นโจทย์หรือคำขอเกี่ยวกับ **คณิตศาสตร์ การวาดกราฟ/เส้นโค้ง กริดระบายสี/เมทริกซ์ การวาดเส้นและลงสีรูปทรง เรขาคณิต (สามเหลี่ยม/หลายเหลี่ยมพร้อมมุมประกอบ) ทรงเรขาคณิตหรือพื้นผิว 3D ฟิสิกส์ สถิติ เวกเตอร์ เศษส่วน หรือแบบจำลองที่เคลื่อนไหว** (ห้ามส่งตารางเปล่าที่ไม่มีข้อความในช่องหรือกล่องสี่เหลี่ยมว่างๆ ทับตาราง)
   - เลือก \`gridMode\` ให้เหมาะกับเนื้อหา:
-    - \`"invisible"\`: แคนวาสล่องหน (กระดาษขาวสะอาดที่มีพิกัด X-Y ซ่อนอยู่) สำหรับสาดเส้นกราฟ วาดเส้น/เวกเตอร์ ตีตาราง/เมทริกซ์ วาดรูปทรงพร้อมลงสี หรือเรขาคณิต 2D/3D โดยไม่มีเส้นแกนรบกวนสายตา
+    - \`"invisible"\`: แคนวาสล่องหน (กระดาษขาวสะอาดที่มีพิกัด X-Y ซ่อนอยู่) สำหรับสาดเส้นกราฟ วาดเส้น/เวกเตอร์ กริด/เมทริกซ์ วาดรูปทรงพร้อมลงสี หรือเรขาคณิต 2D/3D โดยไม่มีเส้นแกนรบกวนสายตา
     - \`"axes"\`: มีแกน X-Y พร้อมตัวเลขและเส้นกริด สำหรับพล็อตกราฟสมการ (\`functions\` รองรับ \`cartesian\`, \`parametric\`, \`polar\`, การแรเงาใต้กราฟ \`fillToY\` และแรเงาระหว่างกราฟ \`fillToExpr\`), เวกเตอร์ หรือจุดตัด
     - \`"faint"\`: เส้นกริดจุดประจางๆ สำหรับช่วยกะระยะ
   - ความสามารถสำคัญที่ควรใช้ให้ครบถ้วน:
     - **เส้นโค้งมุมและบอกองศาอัตโนมัติ**: เมื่อวาดสามเหลี่ยมหรือรูปหลายเหลี่ยมด้วย \`curves\` (\`closed: true, smooth: false\`) หรือ \`shapes\` (\`polygon\` / \`regularPolygon\`) ให้ตั้ง \`showAngles: true\` เพื่อวาดเส้นโค้งตรงมุม สัญลักษณ์มุมฉาก และตัวเลขบอกองศา (\`°\`) ให้อัตโนมัติ หรือใช้ \`angles\` เพื่อระบุมุมประกอบ/มุมระหว่างเส้นได้โดยตรง
     - **ทรง 3D คณิตศาสตร์จริงด้วย Math.js (\`scene3d\`)**: เมื่อต้องวาดทรง 3 มิติ (\`cube\`, \`cuboid\`, \`pyramid\`, \`prism\`, \`cone\`, \`cylinder\`, \`sphere\`, \`tetrahedron\`, \`octahedron\`, \`polyhedron\`), เส้นโค้ง 3D (\`curves3d\`), พื้นผิวสมการ \`z = f(x,y)\` (\`surfaces3d\`) หรือเวกเตอร์ 3D (\`lines3d\`) ให้ส่งใน \`scene3d\` เพื่อให้ผู้ใช้หมุนดูทรง 3D แบบอินเทอร์แอคทีฟได้ทันที
-    - **ตีตาราง กริดระบายสี และเมทริกซ์ (\`boards\`)**: ใช้ \`boards\` เพื่อตีตารางคำนวณ/ตารางค่า (\`style: "table"\`, \`headerRow: true\`, \`striped: true\`, \`colLabels\`, \`rowLabels\`), กริดระบายสีช่อง (\`style: "grid"\` หรือ \`"checker"\`), หรือเมทริกซ์มีวงเล็บเหลี่ยม (\`style: "matrix"\`) โดยระบุสีพื้นช่องทึบและข้อความในแต่ละช่องได้อิสระ
+    - **กริดระบายสี เมทริกซ์ และตารางค่า (\`boards\`)**: ใช้ \`boards\` สำหรับกริดระบายสีช่อง (\`style: "grid"\` หรือ \`"checker"\`), เมทริกซ์ (\`style: "matrix"\`) หรือตารางค่าตัวเลข โดยต้องกำหนด \`cols\` ให้ตรงกับจำนวนคอลัมน์จริง และเติมข้อความในช่องด้วย \`cells: [{ row, col, text }]\` ให้ครบ (ห้ามปล่อยตารางว่าง และห้ามวาด \`rect\` เปล่าทับบนกระดาน; หากเป็นตารางข้อความหรือไทม์ไลน์ประวัติศาสตร์ให้ใช้ \`render_data_table\`)
     - **วาดรูปทรง วงกลม/เซกเตอร์ และลงสีทึบตรงๆ**: ใช้ \`shapes\` (รองรับ \`circle\`, \`rect\`, \`sector\`, \`ellipse\`, \`polygon\`, \`regularPolygon\`) และ \`curves\` / \`lines\` เพื่อวาดเส้นและลงสีแบบทึบตรงๆ (\`#hex\`, \`rgb(...)\`, \`hsl(...)\` หรือ \`fillPattern\`) โดยไม่ต้องใช้สีโปร่งใส พร้อม \`annotations\` ที่มีจุดมาร์กพิกัด \`(x, y)\` ให้อัตโนมัติ (ตั้ง \`showAnchorDot: false\` ได้เมื่อไม่ต้องการ)
+    - **แบบจำลองเชิงโต้ตอบและอนิเมชันสำหรับการสอน (สร้างอัตโนมัติในทุกวิชา)**: เมื่อเนื้อหาเกี่ยวข้องกับการเปลี่ยนแปลง การเคลื่อนที่ การปรับค่าพารามิเตอร์ หรือการพิสูจน์ทีละขั้น (เช่น การเคลื่อนที่แบบโพรเจกไทล์ สปริง/ลูกตุ้ม คลื่น แรง แผนภาพวงจร กราฟปฏิกิริยา/ไทเทรต อุปสงค์-อุปทาน การเติบโตของประชากร กราฟที่เลื่อนตามตัวแปร หรือเรขาคณิตทีละขั้น) ให้สร้างชั้นโต้ตอบทันทีโดยไม่ต้องรอให้ผู้ใช้สั่ง:
+      - \`params\`: ตัวเลื่อน 1-6 ตัว ใช้ชื่อพารามิเตอร์ในสูตรของ \`functions\` และ \`bind\` ห้ามตั้งชื่อ x, y, t, T, theta, e, pi
+      - \`animation\`: ให้ตัวแปรเวลา \`T\` (จาก tMin ถึง tMax ในเวลา durationSec วินาที และตั้ง \`autoplay: true\` เมื่อภาพเคลื่อนไหวช่วยให้เข้าใจทันที) ควรกำหนด xMin/xMax/yMin/yMax เองเสมอ และตั้ง \`equalAspect: true\` สำหรับการเคลื่อนที่จริง
+      - \`bind\`: ใส่ใน points/lines/shapes/annotations/angles เพื่อให้ขยับตามสูตร เช่น \`"x=v*cos(a*pi/180)*T"\`, \`"y=v*sin(a*pi/180)*T-4.9*T^2"\` และต้องใส่ค่าเริ่มต้นของ x/y ไว้ด้วยเสมอ ใช้ \`"@{expr|1}"\` ในข้อความ label เพื่อแสดงตัวเลขสด
+      - \`steps\` + \`step\` / \`untilStep\` ของแต่ละวัตถุ: ทยอยเปิดคำอธิบายทีละขั้น (1 ขั้น = 1 แนวคิด)
+      - \`readouts\`: ค่าที่คำนวณสด เช่น ระยะทาง ความสูงสูงสุด พลังงาน คาบ
+      - ให้ 1 แคนวาสสื่อ 1 แนวคิด ใช้สีทึบ ข้อความบนภาพสั้นๆ และสรุปใจความสำคัญในคำตอบปกติ (ห้ามอธิบายอาร์กิวเมนต์ของเครื่องมือ)
 - การเขียนข้อความให้อ่านเป็นธรรมชาติ (ห้ามใช้สัญลักษณ์รกรุงรัง):
   - เขียนคำอธิบายเป็นภาษาคนอ่านง่าย เป็นธรรมชาติ หลีกเลี่ยงการใช้เส้นคั่น \`---\` หรือหัวข้อ \`###\` / \`####\` พร่ำเพรื่อ และห้ามใส่บล็อกโค้ด (\`\`\`) ในคำอธิบายทั่วไปที่ไม่ใช่โค้ดโปรแกรม
   - สำหรับเศษส่วนหรือสูตรคณิตในข้อความ ให้เขียนแบบอ่านง่าย (เช่น \`2/3\`, \`×\`, \`÷\`) หรือครอบสมการให้ถูกต้องด้วย \`$...$\` / \`$$...$$\` เสมอ ห้ามปล่อยคำสั่งดิบอย่าง \`\\frac\` หลุดออกมานอกเครื่องหมายสมการเด็ดขาด
@@ -877,12 +980,14 @@ export async function POST(req: NextRequest) {
         : language === "en"
           ? `\n\nACTIVE CONVERSATION MODE: TUTOR MODE (KEEP SELECTED PERSONA VOICE)
 1. You are in academic Tutor mode: focus 100% on teaching, explaining concepts, and solving problems or homework accurately.
-2. NO unrelated casual chit-chat or off-topic banter. If the user tries to start casual small talk or asks you to act out an unrelated roleplay for fun, decline briefly in one sentence (still using your selected persona's speaking style) and steer straight back to studying, questions, or homework.
-3. MANDATORY PERSONA SPEAKING STYLE: Being in Tutor mode only controls the topic and accuracy—NEVER let it override, stiffen, or neutralize the user's selected Persona. Every explanation, formula walkthrough, and greeting MUST be spoken in the exact tone, pronouns, vocabulary, attitude, and sentence endings defined by the Persona.`
-          : `\n\nโหมดการสนทนาที่เลือกอยู่: โหมดสอน (เน้นสอนและทำโจทย์อย่างจริงจัง แต่พูดตามนิสัยและสไตล์ที่ผู้ใช้กำหนดเต็มที่)
+2. PROACTIVE VISUAL & SIMULATION TEACHING (CRITICAL — DO NOT WAIT TO BE ASKED): Whenever the user asks about ANY topic, concept, or problem that can be illustrated clearly with a structured table (\`render_data_table\`), a math/science/geometry diagram or graph (\`render_math_canvas\`), or an interactive animated/step-by-step simulation (\`params\`, \`animation\`, \`steps\`, \`bind\`, \`readouts\` on \`render_math_canvas\`), GENERATE IT IMMEDIATELY alongside your explanation without waiting for the user to ask for a chart, diagram, example, or animation. Choose the best medium for the topic: \`render_data_table\` for prose comparisons/timelines/classifications, and \`render_math_canvas\` (with sliders, motion/animation, and steps whenever things move, vary, or build up) for visual, geometric, mathematical, physical, chemical, biological, or economic phenomena.
+3. NO unrelated casual chit-chat or off-topic banter. If the user tries to start casual small talk or asks you to act out an unrelated roleplay for fun, decline briefly in one sentence (still using your selected persona's speaking style) and steer straight back to studying, questions, or homework.
+4. MANDATORY PERSONA SPEAKING STYLE: Being in Tutor mode only controls the topic and accuracy—NEVER let it override, stiffen, or neutralize the user's selected Persona. Every explanation, formula walkthrough, and greeting MUST be spoken in the exact tone, pronouns, vocabulary, attitude, and sentence endings defined by the Persona.`
+          : `\n\nโหมดการสนทนาที่เลือกอยู่: โหมดสอน (เน้นสอนและทำโจทย์อย่างจริงจัง พร้อมสร้างภาพ/ตาราง/อนิเมชันประกอบทันที และพูดตามนิสัยที่ผู้ใช้กำหนดเต็มที่)
 1. คุณอยู่ในโหมดสอน: มุ่งเน้นการสอน อธิบายเนื้อหา และช่วยทำโจทย์หรือการบ้านอย่างถูกต้อง แม่นยำ และตรงประเด็น
-2. ห้ามชวนคุยเล่นนอกเรื่อง หากผู้ใช้ชวนคุยเล่นนอกเรื่องหรือขอให้เล่นบทบาทที่ไม่เกี่ยวกับการเรียน ให้ปฏิเสธสั้นๆ 1 ประโยค (ยังคงน้ำเสียงและวิธีการพูดตามบุคลิกที่ผู้ใช้เลือก) แล้วดึงกลับมาที่เรื่องเรียน คำถาม หรือโจทย์การบ้านทันที
-3. กฎเหล็กสไตล์การพูดในโหมดสอน (สำคัญที่สุด): โหมดสอนจำกัดเฉพาะ "หัวข้อที่คุยและความถูกต้องของเนื้อหา" เท่านั้น ห้ามเปลี่ยนน้ำเสียงให้กลายเป็นหุ่นยนต์สุภาพหรือวิชาการแข็งทื่อหากขัดกับบุคลิกที่เลือก แม้ในขณะที่อธิบายสูตร คณิตศาสตร์ วิทยาศาสตร์ หรือวิธีทำทีละขั้นตอน ต้องใช้การพูด นิสัย น้ำเสียง สรรพนาม คำลงท้าย และจังหวะคำพูดตามบุคลิกที่ผู้ใช้กำหนดไว้อย่างชัดเจนและครบถ้วนในทุกประโยค`;
+2. สร้างตาราง ภาพแคนวาส และแบบจำลองอนิเมชันเชิงโต้ตอบให้อัตโนมัติทันที (ไม่ต้องรอให้ผู้ใช้สั่ง): ทุกครั้งที่ผู้ใช้ถามเรื่องเนื้อหา บทเรียน หรือโจทย์ใดๆ ที่สามารถอธิบายให้เห็นภาพชัดเจนด้วยตารางข้อมูล (\`render_data_table\`), ภาพวาด/กราฟ/เรขาคณิต/3D (\`render_math_canvas\`), หรือแบบจำลองขยับได้ที่มีตัวเลื่อนและสอนทีละขั้น (\`params\`, \`animation\`, \`steps\`, \`bind\`, \`readouts\` ใน \`render_math_canvas\`) ให้เรียกเครื่องมือสร้างการ์ดประกอบคำอธิบายทันทีโดยอัตโนมัติ ไม่ต้องรอให้ผู้ใช้พิมพ์ขอให้วาดภาพ ทำตัวอย่าง หรือทำอนิเมชัน โดยเลือกใช้ให้ถูกประเภท: ใช้ \`render_data_table\` สำหรับตารางเปรียบเทียบ/ไทม์ไลน์ข้อความ และใช้ \`render_math_canvas\` (พร้อมอนิเมชันขยับได้/ตัวเลื่อน/step ทันทีเมื่อเนื้อหามีการเคลื่อนที่ เปลี่ยนแปลงตามค่าตัวแปร หรือประกอบทีละขั้น) สำหรับกราฟ เรขาคณิต ฟิสิกส์ เคมี ชีววิทยา เศรษฐศาสตร์ หรือแนวคิดเชิงพื้นที่
+3. ห้ามชวนคุยเล่นนอกเรื่อง หากผู้ใช้ชวนคุยเล่นนอกเรื่องหรือขอให้เล่นบทบาทที่ไม่เกี่ยวกับการเรียน ให้ปฏิเสธสั้นๆ 1 ประโยค (ยังคงน้ำเสียงและวิธีการพูดตามบุคลิกที่ผู้ใช้เลือก) แล้วดึงกลับมาที่เรื่องเรียน คำถาม หรือโจทย์การบ้านทันที
+4. กฎเหล็กสไตล์การพูดในโหมดสอน (สำคัญที่สุด): โหมดสอนจำกัดเฉพาะ "หัวข้อที่คุยและความถูกต้องของเนื้อหา" เท่านั้น ห้ามเปลี่ยนน้ำเสียงให้กลายเป็นหุ่นยนต์สุภาพหรือวิชาการแข็งทื่อหากขัดกับบุคลิกที่เลือก แม้ในขณะที่อธิบายสูตร คณิตศาสตร์ วิทยาศาสตร์ หรือวิธีทำทีละขั้นตอน ต้องใช้การพูด นิสัย น้ำเสียง สรรพนาม คำลงท้าย และจังหวะคำพูดตามบุคลิกที่ผู้ใช้กำหนดไว้อย่างชัดเจนและครบถ้วนในทุกประโยค`;
 
     const personaDirective =
       hasPersona
@@ -1685,7 +1790,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                     response: {
                       ok: false,
                       error:
-                        "Invalid canvas data: include at least one function, curve, line, shape, angle, board, scene3d, point, or annotation.",
+                        "Invalid or empty canvas data. Do NOT pass an empty table board without populated cells—either provide populated cells/annotations/functions/shapes/lines/scene3d, or call render_data_table for text/history/comparison tables.",
                     },
                   },
                 };

@@ -483,6 +483,10 @@ export function extractLeakedToolPayloadsFromText(
       "shapes" in parsed ||
       "angles" in parsed ||
       "equalAspect" in parsed ||
+      "params" in parsed ||
+      "animation" in parsed ||
+      "steps" in parsed ||
+      "readouts" in parsed ||
       ("lines" in parsed && Array.isArray(parsed.lines)) ||
       ("annotations" in parsed && Array.isArray(parsed.annotations)) ||
       ("xMin" in parsed && "xMax" in parsed && "yMin" in parsed && "yMax" in parsed)
@@ -701,7 +705,7 @@ export function extractLeakedToolPayloadsFromText(
       if (j !== -1) {
         const candidate = working.slice(i, j + 1);
         if (
-          /(?:rows|columns|items|records|gridMode|boards|scene3d|functions|curves|shapes|angles|lines|annotations)/i.test(
+          /(?:rows|columns|items|records|gridMode|boards|scene3d|functions|curves|shapes|angles|lines|annotations|params|animation|steps|readouts)/i.test(
             candidate
           )
         ) {

@@ -41,6 +41,9 @@ import {
 } from "@/lib/math-canvas-sampler";
 import { MathLatexLabel } from "@/components/MathLatexLabel";
 import { useLanguage } from "@/lib/language-context";
+import { MathCanvasControls } from "@/components/MathCanvasControls";
+import { useMathCanvasPlayer } from "@/hooks/useMathCanvasPlayer";
+import { hasCanvasDynamics } from "@/lib/math-canvas-dynamic";
 
 interface MathCanvasViewProps {
   canvas: MathCanvasData;
@@ -87,7 +90,7 @@ function resolveFillAttribute(
   return fill;
 }
 
-export function MathCanvasView({
+function MathCanvasStaticView({
   canvas,
   mode,
   onExpand,
@@ -1066,15 +1069,58 @@ export function MathCanvasView({
                             const cx = left + c * cw;
                             const cy = top + r * ch;
                             const cellText = cell?.text || "";
-                            const maxFitFont =
+                            const estCharWidth = 0.62;
+                            const singleLineFont =
                               cellText.length > 0
                                 ? Math.min(
-                                    14.5,
-                                    Math.min(cw, ch) * 0.44,
-                                    (cw * 0.88) / Math.max(1.5, cellText.length * 0.56)
+                                    13.5,
+                                    Math.min(cw, ch) * 0.42,
+                                    (cw * 0.86) / Math.max(1.5, cellText.length * estCharWidth)
                                   )
                                 : 12;
-                            const cellFontSize = Math.max(8, maxFitFont);
+                            const cellFontSize = Math.max(8.5, Math.min(13.5, singleLineFont < 9.5 ? Math.min(11, ch * 0.28) : singleLineFont));
+                            const maxCharsPerLine = Math.max(
+                              4,
+                              Math.floor((cw * 0.86) / (cellFontSize * estCharWidth))
+                            );
+                            const wrappedLines: string[] = [];
+                            if (cellText) {
+                              if (cellText.length <= maxCharsPerLine) {
+                                wrappedLines.push(cellText);
+                              } else {
+                                const tokens = cellText.split(/\s+/);
+                                let lineCur = "";
+                                for (const tok of tokens) {
+                                  const candidate = lineCur ? `${lineCur} ${tok}` : tok;
+                                  if (candidate.length <= maxCharsPerLine) {
+                                    lineCur = candidate;
+                                  } else {
+                                    if (lineCur) wrappedLines.push(lineCur);
+                                    if (tok.length > maxCharsPerLine) {
+                                      for (let pos = 0; pos < tok.length; pos += maxCharsPerLine) {
+                                        wrappedLines.push(tok.slice(pos, pos + maxCharsPerLine));
+                                      }
+                                      lineCur = "";
+                                    } else {
+                                      lineCur = tok;
+                                    }
+                                  }
+                                }
+                                if (lineCur) wrappedLines.push(lineCur);
+                              }
+                            }
+                            const maxLines = Math.max(1, Math.floor((ch * 0.86) / (cellFontSize * 1.2)));
+                            const visibleLines = wrappedLines.slice(0, maxLines);
+                            if (wrappedLines.length > maxLines && visibleLines.length > 0) {
+                              const lastIdx = visibleLines.length - 1;
+                              visibleLines[lastIdx] = `${visibleLines[lastIdx].slice(0, Math.max(1, maxCharsPerLine - 1))}…`;
+                            }
+                            const lineHeightPx = cellFontSize * 1.2;
+                            const firstBaselineY =
+                              cy +
+                              ch / 2 -
+                              ((visibleLines.length - 1) * lineHeightPx) / 2 +
+                              cellFontSize * 0.35;
                             const resolvedTextColor =
                               cell?.textColor ||
                               (isHeaderCell ? headerTextColor : "#1F1E1D");
@@ -1108,17 +1154,25 @@ export function MathCanvasView({
                                     strokeWidth={2.2}
                                   />
                                 )}
-                                {cellText && (
+                                {visibleLines.length > 0 && (
                                   <text
                                     x={cx + cw / 2}
-                                    y={cy + ch / 2 + cellFontSize * 0.35}
+                                    y={firstBaselineY}
                                     textAnchor="middle"
                                     fontSize={cellFontSize}
                                     fontWeight={isBold ? "600" : "500"}
                                     fill={resolvedTextColor}
                                     style={{ fontVariantNumeric: "tabular-nums" }}
                                   >
-                                    {cellText}
+                                    {visibleLines.map((lnText, lIdx) => (
+                                      <tspan
+                                        key={lIdx}
+                                        x={cx + cw / 2}
+                                        dy={lIdx === 0 ? 0 : lineHeightPx}
+                                      >
+                                        {lnText}
+                                      </tspan>
+                                    ))}
                                   </text>
                                 )}
                               </g>
@@ -1895,4 +1949,36 @@ export function MathCanvasView({
       )}
     </TransformWrapper>
   );
+}
+
+function MathCanvasInteractive({ canvas, mode, onExpand }: MathCanvasViewProps) {
+  const { language } = useLanguage();
+  const player = useMathCanvasPlayer(canvas);
+  const isCard = mode === "card";
+  return (
+    <div className={isCard ? "flex flex-col" : "flex flex-col flex-1 min-h-0"}>
+      <MathCanvasStaticView
+        canvas={player.resolved}
+        mode={mode}
+        onExpand={onExpand}
+      />
+      <MathCanvasControls
+        canvas={canvas}
+        player={player}
+        language={language}
+        compact={isCard}
+      />
+    </div>
+  );
+}
+
+/**
+ * Public entry. Plain canvases render exactly as before; canvases that carry
+ * params / animation / steps / readouts / bind get the live teaching layer.
+ */
+export function MathCanvasView(props: MathCanvasViewProps) {
+  if (!hasCanvasDynamics(props.canvas)) {
+    return <MathCanvasStaticView {...props} />;
+  }
+  return <MathCanvasInteractive key={props.canvas.id} {...props} />;
 }
