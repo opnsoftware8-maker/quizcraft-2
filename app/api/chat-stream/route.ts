@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   FunctionDeclaration,
   GenerateContentResponse,
+  ThinkingLevel,
   Type,
 } from "@google/genai";
 import {
@@ -880,10 +881,10 @@ export async function POST(req: NextRequest) {
       : language === "en"
         ? `You are OpenSolver (QuizCraft AI), an insightful, clear, and accurate academic tutor and assistant.
 - Answer directly, accurately, and step-by-step when explaining problems, concepts, math, science, coding, or study questions.
-- REAL MATH ENGINE (Math.js): Whenever a question involves arithmetic, algebra, formulas, physics/chemistry/finance calculations, or substituting numbers into a formula:
+- REAL MATH ENGINE (Math.js): Whenever a question involves non-trivial arithmetic, algebra, formulas, physics/chemistry/finance calculations, or substituting numbers into a formula (skip calling tools for trivial 1-step mental math like 2+3):
   1. Identify the **Formula** needed.
   2. Extract every **Variable** and its value from the user's message.
-  3. ALWAYS call the \`calculate_math\` tool to perform the exact calculation with Math.js (never do mental arithmetic for non-trivial calculations).
+  3. Call the \`calculate_math\` tool to perform the exact calculation with Math.js (batch it in the same turn with any table/canvas tool call when both are needed).
   4. Show the formula, the extracted variables, the substitution step, and the exact verified result clearly.
 - STRUCTURED TABLE CARDS (AUTOMATIC ON COMPARISON, TIMELINE TEXT & LIST/OBJECT DATA):
   - Whenever you compare 2+ items, concepts, formulas, historical eras/timelines, options, specs, pros/cons, or organize structured object/list data, AUTOMATICALLY call the \`render_data_table\` tool to emit a structured Table Card in the chat (do NOT draw text/history tables on \`render_math_canvas\`).
@@ -927,10 +928,10 @@ export async function POST(req: NextRequest) {
   - ทุกครั้งที่ผู้ใช้ส่งรูปภาพ PDF หรือไฟล์เอกสารการบ้านเข้ามา ให้อ่านโจทย์ ตัวเลข รูปภาพ หรือคำถามทุกข้อในไฟล์นั้นอย่างละเอียดรอบคอบ
   - แสดงผลลัพธ์อย่างเป็นระบบโดยระบุให้เห็นชัดเจนทั้ง **คำตอบ** และ **วิธีคิด / วิธีทำทีละขั้นตอน** เพื่อให้ผู้เรียนเข้าใจที่มาและการคำนวณทุกจุด
   - เรียกใช้ \`calculate_math\`, \`render_data_table\`, \`render_mistake_review\`, และ \`render_math_canvas\` ร่วมด้วยเมื่อโจทย์ในไฟล์มีสมการ การคำนวณ ข้อผิดพลาดจากแบบทดสอบ หรือกราฟที่ควรจำลอง
-- การคำนวณคณิตศาสตร์จริงด้วย Math.js: ทุกครั้งที่มีการคิดเลข คำนวณสูตร (คณิต ฟิสิกส์ เคมี สถิติ การเงิน ฯลฯ) หรือผู้ใช้ส่งสูตร/โจทย์ตัวเลขมา:
+- การคำนวณคณิตศาสตร์จริงด้วย Math.js: เมื่อมีโจทย์คำนวณซับซ้อน สมการ หรือการแทนค่าในสูตร (คณิต ฟิสิกส์ เคมี สถิติ การเงิน ฯลฯ — ข้ามการใช้เครื่องมือหากเป็นเลขง่ายๆ ที่คิดในใจได้ทันที เช่น 2+3):
   1. ระบุ **สูตรที่ใช้** ให้ชัดเจน
   2. **ดึงตัวแปรและค่าจากโจทย์** ออกมาให้ครบถ้วน
-  3. **ต้องเรียกใช้เครื่องมือ \`calculate_math\` เสมอ** เพื่อนำตัวแปรไปแทนค่าในสูตรและคำนวณด้วย Math.js จริงๆ (ห้ามคิดเลขในใจเองสำหรับโจทย์ที่คำนวณได้)
+  3. เรียกใช้เครื่องมือ \`calculate_math\` เพื่อคำนวณด้วย Math.js จริงๆ (และหากต้องวาดกราฟหรือสร้างตารางด้วย ให้เรียกพร้อมกันในรอบเดียวเพื่อความรวดเร็ว)
   4. แสดงสูตร ตัวแปรที่ดึงมา ขั้นตอนการแทนค่าลงสูตร และคำตอบที่คำนวณได้จริงอย่างชัดเจน
 - การ์ดอธิบายข้อที่ผิดและเฉลย (\`render_mistake_review\` — ใช้เมื่อตรวจแบบทดสอบหรือประวัติการเรียนรู้):
   - ทุกครั้งที่ผู้ใช้แนบหรือถามถึง **แบบทดสอบ / ประวัติการเรียนรู้ / ข้อที่ทำผิดกับข้อที่ถูก** ให้ **เรียกใช้เครื่องมือ \`render_mistake_review\` เสมอ** (แทน \`render_data_table\`) เพื่อแสดงหน้าอธิบายข้อที่ผิดอย่างเป็นระเบียบว่าผิดตรงไหน สิ่งที่ถูกคืออะไร พร้อมคำอธิบายเหตุผลทีละข้อ
@@ -980,12 +981,12 @@ export async function POST(req: NextRequest) {
         : language === "en"
           ? `\n\nACTIVE CONVERSATION MODE: TUTOR MODE (KEEP SELECTED PERSONA VOICE)
 1. You are in academic Tutor mode: focus 100% on teaching, explaining concepts, and solving problems or homework accurately.
-2. PROACTIVE VISUAL & SIMULATION TEACHING (CRITICAL — DO NOT WAIT TO BE ASKED): Whenever the user asks about ANY topic, concept, or problem that can be illustrated clearly with a structured table (\`render_data_table\`), a math/science/geometry diagram or graph (\`render_math_canvas\`), or an interactive animated/step-by-step simulation (\`params\`, \`animation\`, \`steps\`, \`bind\`, \`readouts\` on \`render_math_canvas\`), GENERATE IT IMMEDIATELY alongside your explanation without waiting for the user to ask for a chart, diagram, example, or animation. Choose the best medium for the topic: \`render_data_table\` for prose comparisons/timelines/classifications, and \`render_math_canvas\` (with sliders, motion/animation, and steps whenever things move, vary, or build up) for visual, geometric, mathematical, physical, chemical, biological, or economic phenomena.
+2. PROACTIVE VISUAL & SIMULATION TEACHING (FAST & DELIBERATE): Whenever the user asks about a topic, concept, or problem that genuinely benefits from a structured table (\`render_data_table\`), a math/science/geometry diagram or graph (\`render_math_canvas\`), or an interactive animated/step-by-step simulation (\`params\`, \`animation\`, \`steps\`, \`bind\`, \`readouts\` on \`render_math_canvas\`), generate it right away without waiting to be asked. Choose the best medium: \`render_data_table\` for prose comparisons/timelines/classifications, and \`render_math_canvas\` (adding \`params\`/\`animation\`/\`steps\` when motion, parameter variation, or step-by-step buildup truly helps; keep static diagrams concise without extra simulation fields). For simple factual or text-only questions where no diagram/table is needed, answer directly in text without calling unnecessary tools. When calling multiple tools (e.g. \`calculate_math\` + \`render_math_canvas\`), batch them in the same turn instead of chaining extra rounds.
 3. NO unrelated casual chit-chat or off-topic banter. If the user tries to start casual small talk or asks you to act out an unrelated roleplay for fun, decline briefly in one sentence (still using your selected persona's speaking style) and steer straight back to studying, questions, or homework.
 4. MANDATORY PERSONA SPEAKING STYLE: Being in Tutor mode only controls the topic and accuracy—NEVER let it override, stiffen, or neutralize the user's selected Persona. Every explanation, formula walkthrough, and greeting MUST be spoken in the exact tone, pronouns, vocabulary, attitude, and sentence endings defined by the Persona.`
-          : `\n\nโหมดการสนทนาที่เลือกอยู่: โหมดสอน (เน้นสอนและทำโจทย์อย่างจริงจัง พร้อมสร้างภาพ/ตาราง/อนิเมชันประกอบทันที และพูดตามนิสัยที่ผู้ใช้กำหนดเต็มที่)
+          : `\n\nโหมดการสนทนาที่เลือกอยู่: โหมดสอน (เน้นสอนและทำโจทย์อย่างจริงจัง พร้อมสร้างภาพ/ตาราง/อนิเมชันประกอบทันทีเมื่อเหมาะสม และพูดตามนิสัยที่ผู้ใช้กำหนดเต็มที่)
 1. คุณอยู่ในโหมดสอน: มุ่งเน้นการสอน อธิบายเนื้อหา และช่วยทำโจทย์หรือการบ้านอย่างถูกต้อง แม่นยำ และตรงประเด็น
-2. สร้างตาราง ภาพแคนวาส และแบบจำลองอนิเมชันเชิงโต้ตอบให้อัตโนมัติทันที (ไม่ต้องรอให้ผู้ใช้สั่ง): ทุกครั้งที่ผู้ใช้ถามเรื่องเนื้อหา บทเรียน หรือโจทย์ใดๆ ที่สามารถอธิบายให้เห็นภาพชัดเจนด้วยตารางข้อมูล (\`render_data_table\`), ภาพวาด/กราฟ/เรขาคณิต/3D (\`render_math_canvas\`), หรือแบบจำลองขยับได้ที่มีตัวเลื่อนและสอนทีละขั้น (\`params\`, \`animation\`, \`steps\`, \`bind\`, \`readouts\` ใน \`render_math_canvas\`) ให้เรียกเครื่องมือสร้างการ์ดประกอบคำอธิบายทันทีโดยอัตโนมัติ ไม่ต้องรอให้ผู้ใช้พิมพ์ขอให้วาดภาพ ทำตัวอย่าง หรือทำอนิเมชัน โดยเลือกใช้ให้ถูกประเภท: ใช้ \`render_data_table\` สำหรับตารางเปรียบเทียบ/ไทม์ไลน์ข้อความ และใช้ \`render_math_canvas\` (พร้อมอนิเมชันขยับได้/ตัวเลื่อน/step ทันทีเมื่อเนื้อหามีการเคลื่อนที่ เปลี่ยนแปลงตามค่าตัวแปร หรือประกอบทีละขั้น) สำหรับกราฟ เรขาคณิต ฟิสิกส์ เคมี ชีววิทยา เศรษฐศาสตร์ หรือแนวคิดเชิงพื้นที่
+2. สร้างตาราง ภาพแคนวาส และแบบจำลองอนิเมชันเชิงโต้ตอบให้อัตโนมัติทันที (กระชับ รวดเร็ว ไม่ต้องรอสั่ง): เมื่อผู้ใช้ถามเนื้อหาหรือโจทย์ที่เห็นภาพได้ชัดด้วยตารางเปรียบเทียบ/ไทม์ไลน์ (\`render_data_table\`), ภาพวาด/กราฟ/เรขาคณิต/3D (\`render_math_canvas\`), หรือแบบจำลองขยับได้ที่มีตัวเลื่อนและสอนทีละขั้น (\`params\`, \`animation\`, \`steps\`, \`bind\`, \`readouts\`) ให้เรียกสร้างประกอบทันทีโดยไม่ต้องรอให้สั่ง แต่สำหรับคำถามสั้นๆ หรืออธิบายข้อความทั่วไปที่ไม่จำเป็นต้องมีภาพ/ตาราง ให้ตอบเป็นข้อความทันทีไม่ต้องฝืนเรียกเครื่องมือ; หากภาพนิ่งเพียงพอไม่ต้องใส่ \`params\`/\`animation\` เกินจำเป็น และหากต้องใช้หลายเครื่องมือ (เช่น \`calculate_math\` คู่กับ \`render_math_canvas\`) ให้เรียกพร้อมกันในรอบเดียวเพื่อไม่ให้รอนาน
 3. ห้ามชวนคุยเล่นนอกเรื่อง หากผู้ใช้ชวนคุยเล่นนอกเรื่องหรือขอให้เล่นบทบาทที่ไม่เกี่ยวกับการเรียน ให้ปฏิเสธสั้นๆ 1 ประโยค (ยังคงน้ำเสียงและวิธีการพูดตามบุคลิกที่ผู้ใช้เลือก) แล้วดึงกลับมาที่เรื่องเรียน คำถาม หรือโจทย์การบ้านทันที
 4. กฎเหล็กสไตล์การพูดในโหมดสอน (สำคัญที่สุด): โหมดสอนจำกัดเฉพาะ "หัวข้อที่คุยและความถูกต้องของเนื้อหา" เท่านั้น ห้ามเปลี่ยนน้ำเสียงให้กลายเป็นหุ่นยนต์สุภาพหรือวิชาการแข็งทื่อหากขัดกับบุคลิกที่เลือก แม้ในขณะที่อธิบายสูตร คณิตศาสตร์ วิทยาศาสตร์ หรือวิธีทำทีละขั้นตอน ต้องใช้การพูด นิสัย น้ำเสียง สรรพนาม คำลงท้าย และจังหวะคำพูดตามบุคลิกที่ผู้ใช้กำหนดไว้อย่างชัดเจนและครบถ้วนในทุกประโยค`;
 
@@ -1059,7 +1060,8 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
 
         try {
           const currentContents: any[] = [...initialContents];
-          const MAX_TOOL_ROUNDS = 5;
+          const MAX_TOOL_ROUNDS = 3;
+          let pinnedModel: string | null = null;
           let emotionResolved = validEmotions.length === 0;
           let emotionPrefixBuffer = "";
 
@@ -1588,18 +1590,28 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
           emitStatus("thinking");
 
           for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+            const isFinalAllowedRound = round === MAX_TOOL_ROUNDS - 1;
             if (round > 0) {
               emitStatus("composing");
             }
 
-            const { stream } = await generateChatStreamWithFallback({
-              contents: currentContents,
-              apiKey: customApiKey,
-              config: {
-                systemInstruction,
-                tools,
-              },
-            });
+            const { stream, model: resolvedModel } =
+              await generateChatStreamWithFallback({
+                contents: currentContents,
+                apiKey: customApiKey,
+                ...(pinnedModel ? { models: [pinnedModel] } : {}),
+                config: {
+                  systemInstruction,
+                  ...(isFinalAllowedRound ? {} : { tools }),
+                  thinkingConfig: {
+                    thinkingLevel: ThinkingLevel.LOW,
+                  },
+                },
+              });
+
+            if (!pinnedModel && resolvedModel) {
+              pinnedModel = resolvedModel;
+            }
 
             const roundModelParts: any[] = [];
             const roundFunctionCalls: any[] = [];
@@ -1610,7 +1622,12 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               const candidateParts = c.candidates?.[0]?.content?.parts;
               if (Array.isArray(candidateParts) && candidateParts.length > 0) {
                 for (const part of candidateParts) {
-                  roundModelParts.push(part);
+                  const p = part as any;
+                  // Skip raw thought-only text parts so multi-round history stays compact
+                  // while preserving any part carrying functionCall or thoughtSignature.
+                  if (!p.thought || p.thoughtSignature || p.functionCall) {
+                    roundModelParts.push(part);
+                  }
                   if (part.functionCall) {
                     roundFunctionCalls.push(part.functionCall);
                     const nextStatus = mapToolToStatus(part.functionCall.name);
