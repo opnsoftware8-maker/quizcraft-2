@@ -31,6 +31,7 @@ const CLEANED_STARTERS_PREFIX = "quizcraft_cleaned_starters_v1_";
 
 interface UsePersonasOptions {
   customApiKey?: string | null;
+  isKeyReady?: boolean;
   language?: "th" | "en";
 }
 
@@ -47,12 +48,15 @@ function getDefaultPersonaIdentity(language: "th" | "en") {
 export function usePersonas(userId: string, options?: UsePersonasOptions) {
   const { user, authReady } = useFirebase();
   const customApiKey = options?.customApiKey ?? null;
+  const isKeyReady = options?.isKeyReady ?? true;
   const language: "th" | "en" = options?.language === "en" ? "en" : "th";
 
   const [personas, setPersonas] = useState<AiPersona[]>([]);
   const [emotions, setEmotions] = useState<AiEmotion[]>([]);
   const [activePersonaId, setActivePersonaId] = useState<string>("");
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isPersonasLoaded, setIsPersonasLoaded] = useState<boolean>(false);
+  const [isUserDocLoaded, setIsUserDocLoaded] = useState<boolean>(false);
+  const isLoading = !isPersonasLoaded || !isUserDocLoaded;
   const [greetingsByPersona, setGreetingsByPersona] = useState<
     Record<string, string[]>
   >(() => loadStoredPersonaGreetingsRecord(userId));
@@ -63,9 +67,11 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
   const customApiKeyRef = useRef<string | null>(customApiKey);
   const languageRef = useRef<"th" | "en">(language);
   const personasRef = useRef<AiPersona[]>(personas);
+  const activePersonaRef = useRef<AiPersona | null>(null);
   const greetingsByPersonaRef =
     useRef<Record<string, string[]>>(greetingsByPersona);
   const inFlightGreetingKeysRef = useRef<Set<string>>(new Set());
+  const sessionRefreshedKeysRef = useRef<Set<string>>(new Set());
   const autoCheckedKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -126,7 +132,7 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
         });
 
         setPersonas(list);
-        setIsLoading(false);
+        setIsPersonasLoaded(true);
 
         // One-time cleanup of previously auto-seeded starter personas so the user starts with only Default ("เริ่มต้น")
         if (cleanupAttemptedRef.current !== userId) {
@@ -168,7 +174,7 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
         }
       },
       (error) => {
-        setIsLoading(false);
+        setIsPersonasLoaded(true);
         handleFirestoreError(error, OperationType.LIST, personasPath);
       }
     );
@@ -227,8 +233,10 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
               : "";
           setActivePersonaId(savedId);
         }
+        setIsUserDocLoaded(true);
       },
       (error) => {
+        setIsUserDocLoaded(true);
         handleFirestoreError(error, OperationType.GET, userPath);
       }
     );
@@ -250,38 +258,57 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
     return personas.find((p) => p.id === activePersonaId) || null;
   }, [personas, activePersonaId]);
 
+  useEffect(() => {
+    activePersonaRef.current = activePersona;
+  }, [activePersona]);
+
   const activeEmotions = useMemo<AiEmotion[]>(() => {
     const key = activePersona ? activePersona.id : DEFAULT_PERSONA_KEY;
     return emotions.filter((e) => e.personaId === key);
   }, [emotions, activePersona]);
 
   const ensureGreetingsForPersona = useCallback(
-    async (personaId: string, personaName: string, personaDescription: string) => {
+    async (
+      personaId: string,
+      personaName: string,
+      personaDescription: string,
+      opts?: { forceRefresh?: boolean }
+    ) => {
       const personaKey = getPersonaGreetingKey(personaId);
+      const forceRefresh = Boolean(opts?.forceRefresh);
 
-      // Already cached in state or localStorage -> never regenerate
       const existingInState = greetingsByPersonaRef.current[personaKey];
-      if (existingInState && existingInState.length > 0) {
-        return;
-      }
+      const existingInStorage =
+        existingInState && existingInState.length > 0
+          ? existingInState
+          : getStoredGreetingsForPersona(userId, personaKey);
 
-      const existingInStorage = getStoredGreetingsForPersona(
-        userId,
-        personaKey
-      );
-      if (existingInStorage && existingInStorage.length > 0) {
-        setGreetingsByPersona((prev) => ({
-          ...prev,
-          [personaKey]: existingInStorage,
-        }));
-        return;
+      if (!forceRefresh) {
+        if (existingInState && existingInState.length > 0) {
+          return;
+        }
+
+        if (existingInStorage && existingInStorage.length > 0) {
+          setGreetingsByPersona((prev) => ({
+            ...prev,
+            [personaKey]: existingInStorage,
+          }));
+          return;
+        }
       }
 
       if (inFlightGreetingKeysRef.current.has(personaKey)) {
         return;
       }
 
+      // Sample previous greetings to instruct the AI not to repeat them when starting fresh
+      const previousSample =
+        existingInStorage && existingInStorage.length > 0
+          ? existingInStorage.slice(0, 40)
+          : [];
+
       inFlightGreetingKeysRef.current.add(personaKey);
+      sessionRefreshedKeysRef.current.add(personaKey);
       setGeneratingGreetingPersonaId(personaKey);
 
       try {
@@ -296,6 +323,8 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
             personaDescription,
             language: languageRef.current,
             customApiKey: customApiKeyRef.current || undefined,
+            previousGreetings: previousSample,
+            freshSeed: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           }),
         });
 
@@ -329,16 +358,12 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
     [userId]
   );
 
-  // Trigger first-time generation automatically if the active persona on mount has no stored greetings yet
+  // Trigger fresh greeting generation on initial session start when the active persona resolves
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || !isKeyReady) return;
 
     const targetKey = activePersona ? activePersona.id : DEFAULT_PERSONA_KEY;
     if (activePersonaId && !activePersona) {
-      return;
-    }
-
-    if (greetingsByPersonaRef.current[targetKey]?.length) {
       return;
     }
 
@@ -358,7 +383,8 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
         void ensureGreetingsForPersona(
           targetKey,
           identity.name,
-          identity.description
+          identity.description,
+          { forceRefresh: true }
         );
       }
     });
@@ -366,7 +392,29 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
     return () => {
       cancelled = true;
     };
-  }, [isLoading, activePersonaId, activePersona, customApiKey, ensureGreetingsForPersona]);
+  }, [
+    isLoading,
+    isKeyReady,
+    activePersonaId,
+    activePersona,
+    customApiKey,
+    ensureGreetingsForPersona,
+  ]);
+
+  const refreshActiveGreetings = useCallback(() => {
+    const current = activePersonaRef.current;
+    const targetKey = current ? current.id : DEFAULT_PERSONA_KEY;
+    const identity = current
+      ? { name: current.name, description: current.description }
+      : getDefaultPersonaIdentity(languageRef.current);
+
+    void ensureGreetingsForPersona(
+      targetKey,
+      identity.name,
+      identity.description,
+      { forceRefresh: true }
+    );
+  }, [ensureGreetingsForPersona]);
 
   const selectPersona = useCallback(
     async (personaId: string) => {
@@ -382,11 +430,13 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
           ? getDefaultPersonaIdentity(languageRef.current)
           : null;
 
+      const shouldRefresh = !sessionRefreshedKeysRef.current.has(targetKey);
       const greetingTask = identity
         ? ensureGreetingsForPersona(
             targetKey,
             identity.name,
-            identity.description
+            identity.description,
+            { forceRefresh: shouldRefresh }
           )
         : Promise.resolve();
 
@@ -418,7 +468,9 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
       });
       if (input.selectAfterCreate) {
         setActivePersonaId(newId);
-        void ensureGreetingsForPersona(newId, input.name, input.description);
+        void ensureGreetingsForPersona(newId, input.name, input.description, {
+          forceRefresh: true,
+        });
         await setActivePersonaInFirestore({
           userId,
           activePersonaId: newId,
@@ -452,8 +504,14 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
           existingEmotions: emotionsRef.current,
         });
       }
+      const personaKey = getPersonaGreetingKey(input.personaId);
+      deleteStoredGreetingsForPersona(userId, personaKey);
+      sessionRefreshedKeysRef.current.delete(personaKey);
+      void ensureGreetingsForPersona(personaKey, input.name, input.description, {
+        forceRefresh: true,
+      });
     },
-    [userId]
+    [userId, ensureGreetingsForPersona]
   );
 
   const saveEmotionsForPersona = useCallback(
@@ -513,6 +571,7 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
     isGeneratingGreetings,
     generatingGreetingPersonaId,
     isLoading,
+    refreshActiveGreetings,
     selectPersona,
     createPersona,
     updatePersona,

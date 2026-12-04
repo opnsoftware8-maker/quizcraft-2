@@ -95,7 +95,7 @@ export function saveGreetingsForPersona(
         .map((g) => g.trim())
         .filter(Boolean)
     )
-  ).slice(0, 40);
+  ).slice(0, 1000);
 
   if (clean.length === 0) return [];
 

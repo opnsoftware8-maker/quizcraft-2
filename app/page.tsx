@@ -16,7 +16,6 @@ import { useStudyHistory } from "@/hooks/useStudyHistory";
 import type { StudyHistoryItem } from "@/lib/firestore-study-history";
 import { type ChatUploadedFile, MAX_CHAT_FILES } from "@/lib/chat-files";
 import { tableToTsv } from "@/lib/structured-table";
-import { mistakeReviewToPlainText } from "@/lib/mistake-review";
 import { useLanguage } from "@/lib/language-context";
 import { useFirebase } from "@/lib/firebase-context";
 import { retryDynamicImport } from "@/lib/chunk-recovery";
@@ -57,11 +56,25 @@ const FeedbackModal = dynamic(
   { ssr: false }
 );
 
+function formatMessageForStudio(msg: ChatMessage): string {
+  const parts: string[] = [];
+  if (msg.content.trim()) {
+    parts.push(msg.content.trim());
+  }
+  if (msg.tables && msg.tables.length > 0) {
+    for (const tbl of msg.tables) {
+      parts.push(`${tbl.title}\n${tableToTsv(tbl)}`);
+    }
+  }
+  return parts.join("\n\n").trim();
+}
+
 function ChatWorkspace({ userId }: { userId: string }) {
   const { language } = useLanguage();
   const core = useOpenSolverCore();
   const personaState = usePersonas(userId, {
     customApiKey: core.customApiKey,
+    isKeyReady: core.isStorageLoaded,
     language,
   });
   const historyState = useStudyHistory(userId);
@@ -122,42 +135,26 @@ function ChatWorkspace({ userId }: { userId: string }) {
     setActivePage(page);
   };
 
-  const handleNewChat = () => {
-    setSlideDirection(-1);
-    setActivePage("chat");
+  const handleSendChat = useCallback(async () => {
+    if (
+      chat.isStreaming ||
+      (!chatInput.trim() &&
+        attachedHistoryItems.length === 0 &&
+        attachedFiles.length === 0)
+    ) {
+      return;
+    }
+
+    const textToSend = chatInput;
+    const historyToSend = attachedHistoryItems;
+    const filesToSend = attachedFiles;
+
     setChatInput("");
     setAttachedHistoryItems([]);
     setAttachedFiles([]);
-    chat.clearChat();
-    core.handleReset();
-  };
 
-  const handleSelectSavedChat = (chatId: string) => {
-    setSlideDirection(-1);
-    setActivePage("chat");
-    setChatInput("");
-    setAttachedHistoryItems([]);
-    setAttachedFiles([]);
-    chat.selectChat(chatId);
-  };
-
-  const { isStreaming: isChatStreaming, sendMessage: sendChatMessage, messages: chatMessages } = chat;
-  const {
-    setNotesText,
-    setCurrentStep,
-    handleHomeworkConvertToQuiz,
-    handleHomeworkConvertToSummary,
-  } = core;
-
-  const handleOpenStudyHistory = useCallback(() => {
-    setIsStudyHistoryModalOpen(true);
-  }, []);
-
-  const handleRemoveAttachedItem = useCallback((itemId: string) => {
-    setAttachedHistoryItems((prev) =>
-      prev.filter((item) => item.id !== itemId)
-    );
-  }, []);
+    await chat.sendMessage(textToSend, historyToSend, filesToSend);
+  }, [chat, chatInput, attachedHistoryItems, attachedFiles]);
 
   const handleAddFiles = useCallback((files: ChatUploadedFile[]) => {
     setAttachedFiles((prev) => [...prev, ...files].slice(0, MAX_CHAT_FILES));
@@ -167,112 +164,69 @@ function ChatWorkspace({ userId }: { userId: string }) {
     setAttachedFiles((prev) => prev.filter((f) => f.id !== fileId));
   }, []);
 
-  const extractLearningTextFromMessage = useCallback(
-    (aiMsg: ChatMessage): string => {
-      const parts: string[] = [];
-      if (aiMsg.content.trim()) {
-        parts.push(aiMsg.content.trim());
-      }
-      if (aiMsg.mistakeReviews && aiMsg.mistakeReviews.length > 0) {
-        parts.push(
-          aiMsg.mistakeReviews
-            .map((r) => mistakeReviewToPlainText(r))
-            .join("\n\n")
-        );
-      }
-      if (aiMsg.tables && aiMsg.tables.length > 0) {
-        parts.push(
-          aiMsg.tables
-            .map((t) => `${t.title}\n${tableToTsv(t)}`)
-            .join("\n\n")
-        );
-      }
-      if (aiMsg.canvases && aiMsg.canvases.length > 0) {
-        parts.push(
-          aiMsg.canvases
-            .map((c) => `${c.title}${c.subject ? ` (${c.subject})` : ""}`)
-            .join("\n")
-        );
-      }
+  const handleRemoveAttachedItem = useCallback((itemId: string) => {
+    setAttachedHistoryItems((prev) => prev.filter((item) => item.id !== itemId));
+  }, []);
 
-      let combined = parts.join("\n\n").trim();
-
-      // Ensure at least 20 characters for /api/generate-exam and /api/summarize-notes validation
-      if (combined.length < 25) {
-        const idx = chatMessages.findIndex((m) => m.id === aiMsg.id);
-        if (idx > 0) {
-          for (let i = idx - 1; i >= 0; i--) {
-            const candidate = chatMessages[i];
-            if (candidate.role === "user") {
-              const userCtx = (candidate.apiContent || candidate.content).trim();
-              if (userCtx) {
-                combined = `${userCtx}\n\n${combined}`.trim();
-              }
-              break;
-            }
-          }
-        }
-      }
-
-      return combined;
+  const handleConfirmStudyHistory = useCallback(
+    (selectedItems: StudyHistoryItem[]) => {
+      setAttachedHistoryItems((prev) => {
+        const existing = new Set(prev.map((i) => i.id));
+        const additions = selectedItems.filter((item) => !existing.has(item.id));
+        return [...prev, ...additions];
+      });
+      setIsStudyHistoryModalOpen(false);
     },
-    [chatMessages]
+    []
   );
 
-  const handleCreateQuizFromMessage = useCallback(
-    (aiMsg: ChatMessage) => {
-      const sourceText = extractLearningTextFromMessage(aiMsg);
-      if (!sourceText) return;
-      handleHomeworkConvertToQuiz(sourceText);
-      setSlideDirection(1);
-      setActivePage("learn");
-    },
-    [extractLearningTextFromMessage, handleHomeworkConvertToQuiz]
-  );
+  const { refreshActiveGreetings } = personaState;
 
-  const handleSummarizeFromMessage = useCallback(
-    (aiMsg: ChatMessage) => {
-      const sourceText = extractLearningTextFromMessage(aiMsg);
-      if (!sourceText) return;
-      setCurrentStep("input");
-      setSlideDirection(1);
-      setActivePage("learn");
-      handleHomeworkConvertToSummary(sourceText);
-    },
-    [extractLearningTextFromMessage, handleHomeworkConvertToSummary, setCurrentStep]
-  );
-
-  const handleSendMessage = useCallback(() => {
-    const trimmed = chatInput.trim();
-    if (
-      (!trimmed &&
-        attachedHistoryItems.length === 0 &&
-        attachedFiles.length === 0) ||
-      isChatStreaming
-    ) {
-      return;
-    }
-    const attachmentsToSend = attachedHistoryItems;
-    const filesToSend = attachedFiles;
+  const handleNewChat = useCallback(() => {
+    chat.clearChat();
+    refreshActiveGreetings();
     setChatInput("");
     setAttachedHistoryItems([]);
     setAttachedFiles([]);
-    if (trimmed) {
-      setNotesText(trimmed);
-    }
-    sendChatMessage(trimmed, attachmentsToSend, filesToSend);
-  }, [
-    attachedFiles,
-    attachedHistoryItems,
-    chatInput,
-    isChatStreaming,
-    sendChatMessage,
-    setNotesText,
-  ]);
+    setSlideDirection(-1);
+    setActivePage("chat");
+  }, [chat, refreshActiveGreetings]);
+
+  const handleSelectChat = useCallback(
+    (chatId: string) => {
+      chat.selectChat(chatId);
+      setSlideDirection(-1);
+      setActivePage("chat");
+    },
+    [chat]
+  );
+
+  const handleCreateQuizFromMessage = useCallback(
+    (msg: ChatMessage) => {
+      const content = formatMessageForStudio(msg);
+      if (!content) return;
+      core.handleHomeworkConvertToQuiz(content);
+      setSlideDirection(1);
+      setActivePage("learn");
+    },
+    [core]
+  );
+
+  const handleSummarizeFromMessage = useCallback(
+    (msg: ChatMessage) => {
+      const content = formatMessageForStudio(msg);
+      if (!content) return;
+      setSlideDirection(1);
+      setActivePage("learn");
+      void core.handleHomeworkConvertToSummary(content);
+    },
+    [core]
+  );
+
+  const hasMessages = chat.messages.length > 0;
 
   return (
     <div className="h-dvh overflow-hidden flex flex-col bg-[#FAF9F5] text-[#1F1E1D]">
-      {/* Top Bar: Left Hamburger & Quick New Chat & Language + Persona Switcher + Right Two-Page Capsule (Chat | Learn) */}
       <Header
         activePage={activePage}
         onChangePage={handleChangePage}
@@ -287,35 +241,27 @@ function ChatWorkspace({ userId }: { userId: string }) {
         onSelectPersona={personaState.selectPersona}
         savedChats={chat.savedChats}
         activeChatId={chat.activeChatId}
-        onSelectChat={handleSelectSavedChat}
+        onSelectChat={handleSelectChat}
         onTogglePinChat={chat.togglePinChat}
         onDeleteChat={chat.deleteChat}
         chatMode={chatMode}
         onChangeChatMode={handleChangeChatMode}
       />
 
-      {/* Two-Page Workspace with Smooth Directional Slide */}
-      <main className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
+      <div className="flex-1 min-h-0 relative overflow-hidden flex flex-col">
         <AnimatePresence mode="wait" initial={false} custom={slideDirection}>
           {activePage === "chat" ? (
-            <motion.div
-              key="workspace-page-chat"
+            <motion.main
+              key="chat-page"
               custom={slideDirection}
-              initial={{ opacity: 0, x: slideDirection * -28 }}
+              initial={{ opacity: 0, x: slideDirection * -24 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: slideDirection * 28 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="flex-1 flex flex-col min-h-0 overflow-hidden"
+              exit={{ opacity: 0, x: slideDirection * 24 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="flex-1 min-h-0 flex flex-col"
             >
-              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                {chat.messages.length === 0 ? (
-                  <EmptyChatPersonaHero
-                    activePersona={personaState.activePersona}
-                    activeEmotions={personaState.activeEmotions}
-                    greetings={personaState.activeGreetings}
-                    isGeneratingGreetings={personaState.isGeneratingGreetings}
-                  />
-                ) : (
+              {hasMessages ? (
+                <>
                   <ChatMessageList
                     messages={chat.messages}
                     onRetry={chat.retryMessage}
@@ -326,46 +272,72 @@ function ChatWorkspace({ userId }: { userId: string }) {
                     emotions={personaState.emotions}
                     activePersona={personaState.activePersona}
                   />
-                )}
-              </div>
-
-              {/* Bottom Chat Input Bar + "+" Popup Menu (always pinned to bottom) */}
-              <div className="shrink-0 w-full">
-                <ChatComposer
-                  value={chatInput}
-                  onChange={setChatInput}
-                  onSubmit={handleSendMessage}
-                  isStreaming={chat.isStreaming}
-                  attachedItems={attachedHistoryItems}
-                  attachedFiles={attachedFiles}
-                  onOpenStudyHistory={handleOpenStudyHistory}
-                  onRemoveAttachedItem={handleRemoveAttachedItem}
-                  onAddFiles={handleAddFiles}
-                  onRemoveAttachedFile={handleRemoveAttachedFile}
-                />
-              </div>
-            </motion.div>
+                  <div className="shrink-0 w-full px-3 sm:px-4 pb-3 sm:pb-4 pt-1 bg-[#FAF9F5]">
+                    <div className="w-full max-w-3xl mx-auto">
+                      <ChatComposer
+                        value={chatInput}
+                        onChange={setChatInput}
+                        onSubmit={handleSendChat}
+                        isStreaming={chat.isStreaming}
+                        attachedItems={attachedHistoryItems}
+                        attachedFiles={attachedFiles}
+                        onOpenStudyHistory={() =>
+                          setIsStudyHistoryModalOpen(true)
+                        }
+                        onRemoveAttachedItem={handleRemoveAttachedItem}
+                        onAddFiles={handleAddFiles}
+                        onRemoveAttachedFile={handleRemoveAttachedFile}
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="flex-1 min-h-0 flex flex-col justify-between sm:justify-center px-3 sm:px-4 pb-4 sm:pb-12">
+                  <EmptyChatPersonaHero
+                    activePersona={personaState.activePersona}
+                    activeEmotions={personaState.activeEmotions}
+                    greetings={personaState.activeGreetings}
+                    isGeneratingGreetings={personaState.isGeneratingGreetings}
+                  />
+                  <div className="w-full max-w-3xl mx-auto shrink-0">
+                    <ChatComposer
+                      value={chatInput}
+                      onChange={setChatInput}
+                      onSubmit={handleSendChat}
+                      isStreaming={chat.isStreaming}
+                      attachedItems={attachedHistoryItems}
+                      attachedFiles={attachedFiles}
+                      onOpenStudyHistory={() =>
+                        setIsStudyHistoryModalOpen(true)
+                      }
+                      onRemoveAttachedItem={handleRemoveAttachedItem}
+                      onAddFiles={handleAddFiles}
+                      onRemoveAttachedFile={handleRemoveAttachedFile}
+                    />
+                  </div>
+                </div>
+              )}
+            </motion.main>
           ) : (
-            <motion.div
-              key="workspace-page-learn"
+            <motion.main
+              key="learn-page"
               custom={slideDirection}
-              initial={{ opacity: 0, x: slideDirection * 28 }}
+              initial={{ opacity: 0, x: slideDirection * 24 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: slideDirection * -28 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="flex-1 flex flex-col min-h-0 overflow-hidden"
+              exit={{ opacity: 0, x: slideDirection * -24 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="flex-1 min-h-0 flex flex-col"
             >
               <LearningStudio
                 core={core}
                 onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
                 onSaveHistoryItem={historyState.saveHistoryItem}
               />
-            </motion.div>
+            </motion.main>
           )}
         </AnimatePresence>
-      </main>
+      </div>
 
-      {/* Modals */}
       <ApiKeyModal
         isOpen={isApiKeyModalOpen}
         onClose={() => setIsApiKeyModalOpen(false)}
@@ -379,7 +351,6 @@ function ChatWorkspace({ userId }: { userId: string }) {
         emotions={personaState.emotions}
         activePersonaId={personaState.activePersonaId}
         isLoading={personaState.isLoading}
-        generatingGreetingPersonaId={personaState.generatingGreetingPersonaId}
         onCreatePersona={personaState.createPersona}
         onUpdatePersona={personaState.updatePersona}
         onSaveEmotionsForPersona={personaState.saveEmotionsForPersona}
@@ -392,16 +363,8 @@ function ChatWorkspace({ userId }: { userId: string }) {
         onClose={() => setIsStudyHistoryModalOpen(false)}
         items={historyState.items}
         isLoading={historyState.isLoading}
-        alreadySelectedIds={attachedHistoryItems.map((item) => item.id)}
-        onConfirmSelection={(selected) =>
-          setAttachedHistoryItems((prev) => {
-            const existingIds = new Set(prev.map((item) => item.id));
-            const uniqueNew = selected.filter(
-              (item) => !existingIds.has(item.id)
-            );
-            return [...prev, ...uniqueNew];
-          })
-        }
+        alreadySelectedIds={attachedHistoryItems.map((i) => i.id)}
+        onConfirmSelection={handleConfirmStudyHistory}
       />
 
       <FeedbackModal
@@ -412,13 +375,13 @@ function ChatWorkspace({ userId }: { userId: string }) {
   );
 }
 
-export default function HomePage() {
+export default function Home() {
   const { user, authReady } = useFirebase();
 
   if (!authReady) {
     return (
       <div className="h-dvh flex items-center justify-center bg-[#FAF9F5] text-[#1F1E1D]">
-        <Loader2 className="w-5 h-5 animate-spin text-[#6B6A65]" />
+        <Loader2 className="w-6 h-6 animate-spin text-[#6B6A65]" />
       </div>
     );
   }
