@@ -20,7 +20,7 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   applicationName: 'QuizCraft',
-  title: 'OpenSolver - QuizCraft',
+  title: 'QuizCraft',
   description: 'AI-powered step-by-step problem solver, timed practice exams, active-recall flashcards, and high-yield study summaries.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
@@ -37,13 +37,13 @@ export const metadata: Metadata = {
     apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   openGraph: {
-    title: 'OpenSolver - QuizCraft',
+    title: 'QuizCraft',
     description: 'AI-powered step-by-step problem solver, timed practice exams, active-recall flashcards, and high-yield study summaries.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'OpenSolver - QuizCraft',
+    title: 'QuizCraft',
     description: 'AI-powered step-by-step problem solver, timed practice exams, active-recall flashcards, and high-yield study summaries.',
   },
 };

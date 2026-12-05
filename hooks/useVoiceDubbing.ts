@@ -1,0 +1,397 @@
+"use client";
+
+import { useState, useEffect, useRef, useCallback } from "react";
+import {
+  SavedCharacterVoice,
+  VoiceDubbingSettings,
+  DEFAULT_VOICE_SETTINGS,
+  loadVoiceSettings,
+  saveVoiceSettings,
+  listSavedVoices,
+  upsertSavedVoice,
+  removeSavedVoice,
+  convertAudioFileToWavBase64,
+  resolveVoiceForPersona,
+  prepareThaiSpeechText,
+} from "@/lib/voice-storage";
+
+export function useVoiceDubbing() {
+  const [settings, setSettings] = useState<VoiceDubbingSettings>(() =>
+    loadVoiceSettings()
+  );
+  const [voices, setVoices] = useState<SavedCharacterVoice[]>([]);
+  const [isVoicesLoaded, setIsVoicesLoaded] = useState<boolean>(false);
+  const [loadingMessageId, setLoadingMessageId] = useState<string | null>(null);
+  const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string>("");
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const currentUrlRef = useRef<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const wavCacheRef = useRef<Map<string, Blob>>(new Map());
+  const settingsRef = useRef<VoiceDubbingSettings>(settings);
+  const voicesRef = useRef<SavedCharacterVoice[]>(voices);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    voicesRef.current = voices;
+  }, [voices]);
+
+  useEffect(() => {
+    let active = true;
+    listSavedVoices()
+      .then((loaded) => {
+        if (!active) return;
+        setVoices(loaded);
+        setIsVoicesLoaded(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setIsVoicesLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const stopPlayback = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = "";
+      audioRef.current = null;
+    }
+    if (currentUrlRef.current) {
+      URL.revokeObjectURL(currentUrlRef.current);
+      currentUrlRef.current = null;
+    }
+    setLoadingMessageId(null);
+    setPlayingMessageId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopPlayback();
+    };
+  }, [stopPlayback]);
+
+  const updateSettings = useCallback(
+    (
+      updater:
+        | Partial<VoiceDubbingSettings>
+        | ((prev: VoiceDubbingSettings) => VoiceDubbingSettings)
+    ) => {
+      setSettings((prev) => {
+        const next =
+          typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
+        saveVoiceSettings(next);
+        settingsRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
+
+  const addVoiceFromFile = useCallback(
+    async (input: { file: File; name: string; refText: string }) => {
+      const converted = await convertAudioFileToWavBase64(input.file);
+      const id = `voice_${Date.now().toString(36)}_${Math.random()
+        .toString(36)
+        .slice(2, 7)}`;
+      const newVoice: SavedCharacterVoice = {
+        id,
+        name: input.name.trim() || input.file.name.replace(/\.[^.]+$/, ""),
+        fileName: input.file.name,
+        mimeType: "audio/wav",
+        audioBase64: converted.audioBase64,
+        durationSec: converted.durationSec,
+        refText: input.refText.trim(),
+        createdAt: Date.now(),
+      };
+      await upsertSavedVoice(newVoice);
+      setVoices((prev) => [newVoice, ...prev]);
+      if (!settingsRef.current.activeVoiceId) {
+        updateSettings({ activeVoiceId: newVoice.id });
+      }
+      return { voice: newVoice, wasTrimmed: converted.wasTrimmed };
+    },
+    [updateSettings]
+  );
+
+  const updateVoiceMeta = useCallback(
+    async (voiceId: string, patch: { name?: string; refText?: string }) => {
+      const target = voicesRef.current.find((v) => v.id === voiceId);
+      if (!target) return;
+      const updated: SavedCharacterVoice = {
+        ...target,
+        ...(patch.name !== undefined ? { name: patch.name.trim() || target.name } : {}),
+        ...(patch.refText !== undefined ? { refText: patch.refText.trim() } : {}),
+      };
+      await upsertSavedVoice(updated);
+      setVoices((prev) => prev.map((v) => (v.id === voiceId ? updated : v)));
+    },
+    []
+  );
+
+  const removeVoice = useCallback(
+    async (voiceId: string) => {
+      await removeSavedVoice(voiceId);
+      const remaining = voicesRef.current.filter((v) => v.id !== voiceId);
+      setVoices(remaining);
+
+      updateSettings((prev) => {
+        const nextMap: Record<string, string> = {};
+        for (const [k, v] of Object.entries(prev.personaVoiceMap)) {
+          if (v !== voiceId) nextMap[k] = v;
+        }
+        return {
+          ...prev,
+          activeVoiceId:
+            prev.activeVoiceId === voiceId
+              ? remaining[0]?.id || ""
+              : prev.activeVoiceId,
+          personaVoiceMap: nextMap,
+        };
+      });
+    },
+    [updateSettings]
+  );
+
+  const assignVoiceToPersona = useCallback(
+    (personaId: string, voiceId: string) => {
+      const key = personaId || "default";
+      updateSettings((prev) => {
+        const nextMap = { ...prev.personaVoiceMap };
+        if (!voiceId) {
+          delete nextMap[key];
+        } else {
+          nextMap[key] = voiceId;
+        }
+        return {
+          ...prev,
+          personaVoiceMap: nextMap,
+        };
+      });
+    },
+    [updateSettings]
+  );
+
+  const playAudioBlob = useCallback(
+    (keyId: string, blob: Blob) => {
+      stopPlayback();
+      const url = URL.createObjectURL(blob);
+      currentUrlRef.current = url;
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      setPlayingMessageId(keyId);
+
+      audio.onended = () => {
+        if (currentUrlRef.current === url) {
+          URL.revokeObjectURL(url);
+          currentUrlRef.current = null;
+        }
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+        }
+        setPlayingMessageId(null);
+      };
+
+      audio.onerror = () => {
+        setVoiceError("ไม่สามารถเล่นไฟล์เสียงที่สร้างกลับมาได้");
+        stopPlayback();
+      };
+
+      audio.play().catch(() => {
+        setVoiceError("เบราว์เซอร์บล็อกการเล่นเสียงอัตโนมัติ กรุณากดปุ่มฟังอีกครั้ง");
+        stopPlayback();
+      });
+    },
+    [stopPlayback]
+  );
+
+  const synthesizeAndPlay = useCallback(
+    async (options: {
+      targetKey: string;
+      rawText: string;
+      voice: SavedCharacterVoice;
+      skipCache?: boolean;
+    }): Promise<{ ok: boolean; error?: string; reason?: "missing_config" | "no_thai" }> => {
+      const currentSettings = settingsRef.current;
+      const colabUrl = currentSettings.colabUrl.trim();
+      if (!colabUrl) {
+        const msg = "กรุณาใส่ลิงก์ Google Colab ในเมนูเสียงพากย์ AI ก่อนใช้งาน";
+        setVoiceError(msg);
+        return { ok: false, error: msg, reason: "missing_config" };
+      }
+
+      const cleanThai = prepareThaiSpeechText(options.rawText);
+      if (!cleanThai) {
+        const msg = "ข้อความนี้ไม่มีภาษาไทย (ระบบตั้งค่าไว้พากย์ภาษาไทยเท่านั้น)";
+        setVoiceError(msg);
+        return { ok: false, error: msg, reason: "no_thai" };
+      }
+
+      const cacheKey = `${options.targetKey}:${options.voice.id}:${currentSettings.modelVersion}:${currentSettings.speed}:${cleanThai.length}`;
+      if (!options.skipCache) {
+        const cached = wavCacheRef.current.get(cacheKey);
+        if (cached) {
+          playAudioBlob(options.targetKey, cached);
+          return { ok: true };
+        }
+      }
+
+      stopPlayback();
+      setVoiceError("");
+      setLoadingMessageId(options.targetKey);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        const res = await fetch("/api/tts-colab", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            colabUrl,
+            text: cleanThai,
+            refAudioBase64: options.voice.audioBase64,
+            refText: options.voice.refText,
+            model: currentSettings.modelVersion,
+            speed: currentSettings.speed,
+            step: currentSettings.step,
+            cfg: currentSettings.cfg,
+          }),
+          signal: controller.signal,
+        });
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => null);
+          throw new Error(
+            errJson?.error || `สร้างเสียงพากย์ไม่สำเร็จ (${res.status})`
+          );
+        }
+
+        const wavBlob = await res.blob();
+        if (controller.signal.aborted) {
+          return { ok: false };
+        }
+
+        if (wavCacheRef.current.size > 20) {
+          const firstKey = wavCacheRef.current.keys().next().value;
+          if (firstKey) wavCacheRef.current.delete(firstKey);
+        }
+        wavCacheRef.current.set(cacheKey, wavBlob);
+        setLoadingMessageId(null);
+        playAudioBlob(options.targetKey, wavBlob);
+        return { ok: true };
+      } catch (err: any) {
+        if (err?.name === "AbortError") {
+          return { ok: false };
+        }
+        const msg = err?.message || "ไม่สามารถสร้างเสียงพากย์จาก Google Colab ได้";
+        setVoiceError(msg);
+        setLoadingMessageId(null);
+        return { ok: false, error: msg };
+      }
+    },
+    [playAudioBlob, stopPlayback]
+  );
+
+  const playMessageVoice = useCallback(
+    async (
+      messageId: string,
+      rawText: string,
+      personaId?: string
+    ): Promise<{ ok: boolean; error?: string; reason?: "missing_config" | "no_thai" }> => {
+      if (playingMessageId === messageId || loadingMessageId === messageId) {
+        stopPlayback();
+        return { ok: true };
+      }
+
+      const resolved = resolveVoiceForPersona(
+        voicesRef.current,
+        settingsRef.current,
+        personaId
+      );
+      if (!resolved) {
+        const msg = "กรุณาอัปโหลดไฟล์เสียงตัวละครในเมนูเสียงพากย์ AI ก่อนใช้งาน";
+        setVoiceError(msg);
+        return { ok: false, error: msg, reason: "missing_config" };
+      }
+
+      return synthesizeAndPlay({
+        targetKey: messageId,
+        rawText,
+        voice: resolved,
+      });
+    },
+    [loadingMessageId, playingMessageId, stopPlayback, synthesizeAndPlay]
+  );
+
+  const testVoice = useCallback(
+    async (voiceId: string, sampleText: string) => {
+      const target = voicesRef.current.find((v) => v.id === voiceId);
+      if (!target) {
+        return { ok: false, error: "ไม่พบไฟล์เสียงตัวละครที่เลือก" };
+      }
+      return synthesizeAndPlay({
+        targetKey: `test:${voiceId}`,
+        rawText: sampleText,
+        voice: target,
+        skipCache: true,
+      });
+    },
+    [synthesizeAndPlay]
+  );
+
+  const previewReferenceClip = useCallback(
+    (voiceId: string) => {
+      const previewKey = `ref:${voiceId}`;
+      if (playingMessageId === previewKey) {
+        stopPlayback();
+        return;
+      }
+      const target = voicesRef.current.find((v) => v.id === voiceId);
+      if (!target) return;
+      try {
+        const bin = atob(target.audioBase64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: target.mimeType || "audio/wav" });
+        playAudioBlob(previewKey, blob);
+      } catch {
+        setVoiceError("ไม่สามารถเล่นไฟล์เสียงต้นแบบได้");
+      }
+    },
+    [playAudioBlob, playingMessageId, stopPlayback]
+  );
+
+  const isVoiceConfigured =
+    Boolean(settings.colabUrl.trim()) && voices.length > 0;
+
+  return {
+    settings: settings ?? DEFAULT_VOICE_SETTINGS,
+    voices,
+    isVoicesLoaded,
+    isVoiceConfigured,
+    loadingMessageId,
+    playingMessageId,
+    voiceError,
+    clearVoiceError: () => setVoiceError(""),
+    updateSettings,
+    addVoiceFromFile,
+    updateVoiceMeta,
+    removeVoice,
+    assignVoiceToPersona,
+    playMessageVoice,
+    testVoice,
+    previewReferenceClip,
+    stopPlayback,
+  };
+}

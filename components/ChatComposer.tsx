@@ -515,7 +515,7 @@ export const ChatComposer = React.memo(function ChatComposer({
           onKeyDown={handleKeyDown}
           placeholder={
             language === "en"
-              ? "Ask OpenSolver anything..."
+              ? "Ask anything or let me help solve a problem..."
               : "พิมพ์ข้อความหรือโจทย์ที่ต้องการถาม..."
           }
           className="flex-1 bg-transparent border-0 outline-hidden resize-none py-2 px-1.5 text-[16px] leading-relaxed text-[#1F1E1D] placeholder:text-[#8C8A84] max-h-40 overflow-y-hidden no-scrollbar appearance-none"
