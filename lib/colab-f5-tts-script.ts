@@ -1,8 +1,8 @@
 export const COLAB_CELL_1_INSTALL = `# Cell 1: ติดตั้ง F5-TTS-THAI และตัวเปิดลิงก์ฟรี (รันครั้งเดียวตอนเปิด Colab)
-!pip install -q f5-tts-th fastapi uvicorn python-multipart soundfile numpy
+!pip install -q f5-tts-th fastapi uvicorn python-multipart soundfile
 !wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared
 !chmod +x /usr/local/bin/cloudflared
-print("ติดตั้งเรียบร้อย! ไปรัน Cell 2 ต่อได้เลย")`;
+print("ติดตั้งเรียบร้อย! หากมี error เรื่อง numpy ให้กด Runtime > Restart session แล้วไปรัน Cell 2 ได้เลย")`;
 
 export const COLAB_CELL_2_SERVER = `# Cell 2: เปิดเซิร์ฟเวอร์พากย์เสียงภาษาไทย F5-TTS-THAI + แจกลิงก์นำกลับไปใส่เว็บ QuizCraft
 import io
@@ -13,6 +13,15 @@ import tempfile
 import threading
 import time
 import numpy as np
+
+# ป้องกัน AttributeError: module 'numpy' has no attribute '_no_nep50_warning' บน Colab Python 3.13
+if not hasattr(np, "_no_nep50_warning"):
+    def _no_nep50_warning_shim(*args, **kwargs):
+        def _decorator(obj):
+            return obj
+        return _decorator
+    np._no_nep50_warning = _no_nep50_warning_shim
+
 import soundfile as sf
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
