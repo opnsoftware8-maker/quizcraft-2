@@ -2,18 +2,56 @@ import { markdownToCleanPlainText } from "@/lib/plain-text";
 
 export type F5ModelVersion = "v1" | "v2";
 export type VoiceBackendProvider = "gemini" | "colab" | "huggingface";
-export type GeminiVoiceName = "Kore" | "Zephyr" | "Puck" | "Charon" | "Fenrir";
+export const GEMINI_VOICE_OPTIONS = [
+  // Female Voices (14)
+  { id: "Kore", gender: "female", label: "Kore (หญิง · นุ่มนวล ชัดเจน)", desc: "โทนเสียงสุภาพ อ่อนโยน ฟังสบาย" },
+  { id: "Zephyr", gender: "female", label: "Zephyr (หญิง · สดใส กระฉับกระเฉง)", desc: "โทนเสียงร่าเริง เป็นมิตร สดใส" },
+  { id: "Leda", gender: "female", label: "Leda (หญิง · เสียงวัยรุ่น น่ารัก)", desc: "โทนเสียงอ่อนเยาว์ สดใส มีชีวิตชีวา" },
+  { id: "Aoede", gender: "female", label: "Aoede (หญิง · โปร่งสบาย ฟังเพลิน)", desc: "โทนเสียงพริ้วสบายๆ เป็นธรรมชาติ" },
+  { id: "Callirrhoe", gender: "female", label: "Callirrhoe (หญิง · ชิลล์ เป็นกันเอง)", desc: "โทนเสียงผ่อนคลาย คุยสบายไม่เกร็ง" },
+  { id: "Autonoe", gender: "female", label: "Autonoe (หญิง · สดใส มีพลัง)", desc: "โทนเสียงแจ่มใส กระตือรือร้น" },
+  { id: "Despina", gender: "female", label: "Despina (หญิง · ลื่นไหล นุ่มนวล)", desc: "โทนเสียงเนียนนุ่ม ฟังลื่นหู" },
+  { id: "Erinome", gender: "female", label: "Erinome (หญิง · ใสกังวาน ชัดถ้อยชัดคำ)", desc: "โทนเสียงคมชัด เหมาะอ่านบทเรียน" },
+  { id: "Laomedeia", gender: "female", label: "Laomedeia (หญิง · ร่าเริง สนุกสนาน)", desc: "โทนเสียงคึกคัก สดใสชวนคุย" },
+  { id: "Achernar", gender: "female", label: "Achernar (หญิง · อ่อนโยน นุ่มเบา)", desc: "โทนเสียงเบาละมุน ใจดี อบอุ่น" },
+  { id: "Gacrux", gender: "female", label: "Gacrux (หญิง · สุขุม เป็นผู้ใหญ่)", desc: "โทนเสียงนิ่ง มีวุฒิภาวะ น่าเชื่อถือ" },
+  { id: "Pulcherrima", gender: "female", label: "Pulcherrima (หญิง · มั่นใจ เปิดเผย)", desc: "โทนเสียงพูดตรงไปตรงมา ชัดเจน" },
+  { id: "Vindemiatrix", gender: "female", label: "Vindemiatrix (หญิง · สุภาพ อ่อนหวาน)", desc: "โทนเสียงอ่อนโยน ใจเย็น น่าฟัง" },
+  { id: "Sulafat", gender: "female", label: "Sulafat (หญิง · อบอุ่น เป็นมิตร)", desc: "โทนเสียงอบอุ่น ปลอบโยน ชวนสบายใจ" },
 
-export const GEMINI_VOICE_OPTIONS: ReadonlyArray<{
-  id: GeminiVoiceName;
+  // Male Voices (16)
+  { id: "Puck", gender: "male", label: "Puck (ชาย · ขี้เล่น ร่าเริง)", desc: "โทนเสียงสนุก เป็นกันเอง มีอารมณ์ขัน" },
+  { id: "Charon", gender: "male", label: "Charon (ชาย · สุขุม อธิบายชัด)", desc: "โทนเสียงนิ่ง ชัดถ้อยชัดคำ น่าเชื่อถือ" },
+  { id: "Fenrir", gender: "male", label: "Fenrir (ชาย · ทุ้ม มีพลัง เร้าใจ)", desc: "โทนเสียงเข้ม หนักแน่น ดุดันมีพลัง" },
+  { id: "Orus", gender: "male", label: "Orus (ชาย · หนักแน่น จริงจัง)", desc: "โทนเสียงมั่นคง เด็ดขาด จริงจัง" },
+  { id: "Enceladus", gender: "male", label: "Enceladus (ชาย · ทุ้มนุ่ม ลึกซึ้ง)", desc: "โทนเสียงนุ่มละมุน มีลมหายใจ ดูลึกลับอบอุ่น" },
+  { id: "Iapetus", gender: "male", label: "Iapetus (ชาย · ใสชัดเจน ฟังง่าย)", desc: "โทนเสียงโปร่ง ชัดเจน ฟังสบายหู" },
+  { id: "Umbriel", gender: "male", label: "Umbriel (ชาย · สบายๆ เป็นกันเอง)", desc: "โทนเสียงชิลล์ ผ่อนคลาย ไม่เป็นทางการ" },
+  { id: "Algieba", gender: "male", label: "Algieba (ชาย · ทุ้มนุ่ม ลื่นไหล)", desc: "โทนเสียงหล่อ นุ่มลึก ชวนฟัง" },
+  { id: "Algenib", gender: "male", label: "Algenib (ชาย · แหบเท่ มีเสน่ห์)", desc: "โทนเสียงสากเท่ ดูเก๋าและน่าเกรงขาม" },
+  { id: "Rasalgethi", gender: "male", label: "Rasalgethi (ชาย · อธิบายเก่ง ชัดเจน)", desc: "โทนเสียงคล้ายผู้บรรยายความรู้ ฟังเพลิน" },
+  { id: "Alnilam", gender: "male", label: "Alnilam (ชาย · เข้มแข็ง น่าเกรงขาม)", desc: "โทนเสียงหนักแน่น ภูมิฐาน มีอำนาจ" },
+  { id: "Schedar", gender: "male", label: "Schedar (ชาย · เรียบนิ่ง สม่ำเสมอ)", desc: "โทนเสียงราบเรียบ ใจเย็น คุมอารมณ์นิ่ง" },
+  { id: "Achird", gender: "male", label: "Achird (ชาย · เป็นมิตร ใจดี)", desc: "โทนเสียงรุ่นพี่ใจดี อบอุ่น เข้าถึงง่าย" },
+  { id: "Zubenelgenubi", gender: "male", label: "Zubenelgenubi (ชาย · คุยเล่น ธรรมชาติ)", desc: "โทนเสียงเพื่อนคุยเล่น สบายๆ เป็นธรรมชาติ" },
+  { id: "Sadachbia", gender: "male", label: "Sadachbia (ชาย · กระฉับกระเฉง)", desc: "โทนเสียงตื่นตัว สดชื่น มีชีวิตชีวา" },
+  { id: "Sadaltager", gender: "male", label: "Sadaltager (ชาย · รอบรู้ อาจารย์)", desc: "โทนเสียงผู้รู้ สุขุม เหมือนอาจารย์ใจดี" },
+] as const;
+
+export type GeminiVoiceName = (typeof GEMINI_VOICE_OPTIONS)[number]["id"];
+
+export const GEMINI_STYLE_PRESETS: ReadonlyArray<{
   label: string;
-  desc: string;
+  style: string;
 }> = [
-  { id: "Kore", label: "Kore (หญิง · นุ่มนวล ชัดเจน)", desc: "โทนเสียงสุภาพ อ่อนโยน ฟังสบาย" },
-  { id: "Zephyr", label: "Zephyr (หญิง · สดใส เป็นกันเอง)", desc: "โทนเสียงร่าเริง กระฉับกระเฉง" },
-  { id: "Puck", label: "Puck (ชาย · เป็นกันเอง ขี้เล่น)", desc: "โทนเสียงสนุก เป็นธรรมชาติ" },
-  { id: "Charon", label: "Charon (ชาย · สุขุม น่าเชื่อถือ)", desc: "โทนเสียงนิ่ง ชัดถ้อยชัดคำ" },
-  { id: "Fenrir", label: "Fenrir (ชาย · ทุ้ม มีพลัง)", desc: "โทนเสียงเข้ม หนักแน่น" },
+  { label: "อัตโนมัติตามบุคลิก AI", style: "" },
+  { label: "อ่อนโยน ใจดี", style: "พูดน้ำเสียงอ่อนโยน ใจดี อบอุ่น เป็นกันเอง" },
+  { label: "สดใส ขี้เล่น", style: "พูดน้ำเสียงสดใส ร่าเริง ขี้เล่น มีชีวิตชีวา" },
+  { label: "ครูอธิบายชัด", style: "พูดน้ำเสียงชัดเจน สุภาพ เหมือนครูใจดีอธิบายให้เข้าใจง่าย" },
+  { label: "สุขุม น่าเชื่อถือ", style: "พูดน้ำเสียงสุขุม จริงจัง หนักแน่น น่าเชื่อถือ" },
+  { label: "เท่ ลึกลับ", style: "พูดน้ำเสียงทุ้มนุ่ม เท่ สุขุม มีเสน่ห์ลึกลับ" },
+  { label: "พากย์อนิเมะ", style: "พูดน้ำเสียงเหมือนตัวละครอนิเมะ แสดงอารมณ์ชัดเจนมีพลัง" },
+  { label: "เล่านิทานอบอุ่น", style: "พูดน้ำเสียงนุ่มนวล ช้าลงเล็กน้อย เหมือนเล่านิทานอย่างอบอุ่น" },
 ];
 
 export const DEFAULT_HF_SPACE_URL =
@@ -64,13 +102,9 @@ export const DEFAULT_VOICE_SETTINGS: VoiceDubbingSettings = {
   personaVoiceMap: {},
 };
 
-const VALID_GEMINI_VOICES = new Set<GeminiVoiceName>([
-  "Kore",
-  "Zephyr",
-  "Puck",
-  "Charon",
-  "Fenrir",
-]);
+export const VALID_GEMINI_VOICES = new Set<string>(
+  GEMINI_VOICE_OPTIONS.map((v) => v.id)
+);
 
 const SETTINGS_STORAGE_KEY = "quizcraft_voice_settings_v1";
 const DB_NAME = "quizcraft_voice_db";

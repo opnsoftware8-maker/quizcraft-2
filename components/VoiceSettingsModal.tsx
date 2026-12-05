@@ -28,6 +28,7 @@ import {
   VoiceBackendProvider,
   GeminiVoiceName,
   GEMINI_VOICE_OPTIONS,
+  GEMINI_STYLE_PRESETS,
   F5ModelVersion,
   DEFAULT_HF_SPACE_URL,
 } from "@/lib/voice-storage";
@@ -37,6 +38,13 @@ import {
 } from "@/lib/colab-f5-tts-script";
 
 import type { PendingVoiceAudio } from "@/hooks/useVoiceDubbing";
+
+const FEMALE_GEMINI_VOICES = GEMINI_VOICE_OPTIONS.filter(
+  (v) => v.gender === "female"
+);
+const MALE_GEMINI_VOICES = GEMINI_VOICE_OPTIONS.filter(
+  (v) => v.gender === "male"
+);
 
 function extractHttpsUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -524,9 +532,14 @@ export function VoiceSettingsModal({
                   <div className="space-y-3 pt-1">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-[#1F1E1D] mb-1">
-                          เสียงพากย์หลัก (Gemini Voice)
-                        </label>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="block text-xs font-medium text-[#1F1E1D]">
+                            เสียงพากย์หลัก (Gemini 30 เสียง)
+                          </label>
+                          <span className="text-[11px] text-[#6B6A65]">
+                            หญิง 14 · ชาย 16
+                          </span>
+                        </div>
                         <select
                           value={settings.geminiVoice}
                           onChange={(e) =>
@@ -536,12 +549,26 @@ export function VoiceSettingsModal({
                           }
                           className="w-full px-3 py-2 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-xs text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D]"
                         >
-                          {GEMINI_VOICE_OPTIONS.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label}
-                            </option>
-                          ))}
+                          <optgroup label="เสียงผู้หญิง (14 เสียง)">
+                            {FEMALE_GEMINI_VOICES.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="เสียงผู้ชาย (16 เสียง)">
+                            {MALE_GEMINI_VOICES.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </optgroup>
                         </select>
+                        <p className="text-[11px] text-[#6B6A65] mt-1">
+                          {GEMINI_VOICE_OPTIONS.find(
+                            (v) => v.id === settings.geminiVoice
+                          )?.desc || ""}
+                        </p>
                       </div>
 
                       <div>
@@ -558,6 +585,28 @@ export function VoiceSettingsModal({
                           placeholder="เว้นว่าง = ปรับตามบุคลิก AI อัตโนมัติ"
                           className="w-full px-3 py-2 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-xs text-[#1F1E1D] placeholder:text-[#8C8A84] focus:outline-none focus:border-[#1F1E1D]"
                         />
+                        <div className="flex flex-wrap gap-1.5 mt-1.5">
+                          {GEMINI_STYLE_PRESETS.map((preset) => {
+                            const isActive =
+                              settings.geminiStyle.trim() === preset.style;
+                            return (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() =>
+                                  onUpdateSettings({ geminiStyle: preset.style })
+                                }
+                                className={`px-2 py-0.5 rounded-lg border text-[11px] transition-colors cursor-pointer ${
+                                  isActive
+                                    ? "border-[#1F1E1D] bg-[#1F1E1D] text-white"
+                                    : "border-[#DFDDD6] bg-[#FAF9F5] text-[#4A4945] hover:bg-[#EFECE4]"
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
 
@@ -1146,11 +1195,20 @@ export function VoiceSettingsModal({
                           className="max-w-[160px] px-2 py-1 rounded-lg border border-[#DFDDD6] bg-white text-xs text-[#1F1E1D]"
                         >
                           <option value="">ใช้เสียงหลัก ({settings.geminiVoice})</option>
-                          {GEMINI_VOICE_OPTIONS.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label}
-                            </option>
-                          ))}
+                          <optgroup label="เสียงผู้หญิง (14)">
+                            {FEMALE_GEMINI_VOICES.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="เสียงผู้ชาย (16)">
+                            {MALE_GEMINI_VOICES.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </optgroup>
                         </select>
                       </div>
 
@@ -1173,11 +1231,20 @@ export function VoiceSettingsModal({
                             className="max-w-[160px] px-2 py-1 rounded-lg border border-[#DFDDD6] bg-white text-xs text-[#1F1E1D]"
                           >
                             <option value="">ใช้เสียงหลัก ({settings.geminiVoice})</option>
-                            {GEMINI_VOICE_OPTIONS.map((opt) => (
-                              <option key={opt.id} value={opt.id}>
-                                {opt.label}
-                              </option>
-                            ))}
+                            <optgroup label="เสียงผู้หญิง (14)">
+                              {FEMALE_GEMINI_VOICES.map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="เสียงผู้ชาย (16)">
+                              {MALE_GEMINI_VOICES.map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </optgroup>
                           </select>
                         </div>
                       ))}

@@ -8,9 +8,10 @@ import {
   isMissingGeminiKeyError,
 } from "@/lib/gemini";
 
+import { VALID_GEMINI_VOICES } from "@/lib/voice-storage";
+
 export const dynamic = "force-dynamic";
 
-const ALLOWED_VOICES = new Set(["Kore", "Zephyr", "Puck", "Charon", "Fenrir"]);
 const MAX_TEXT_CHARS = 900;
 const MAX_STYLE_CHARS = 220;
 
@@ -77,7 +78,7 @@ export async function POST(req: NextRequest) {
 
     const rawVoice =
       typeof body?.voiceName === "string" ? body.voiceName.trim() : "Kore";
-    const voiceName = ALLOWED_VOICES.has(rawVoice) ? rawVoice : "Kore";
+    const voiceName = VALID_GEMINI_VOICES.has(rawVoice) ? rawVoice : "Kore";
     const voiceStyle =
       typeof body?.voiceStyle === "string"
         ? body.voiceStyle.trim().slice(0, MAX_STYLE_CHARS)
