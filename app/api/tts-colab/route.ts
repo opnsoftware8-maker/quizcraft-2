@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
     const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
     if (!bearerMatch?.[1]) {
       return NextResponse.json(
-        { error: "ต้องเข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาตก่อนใช้งาน" },
+        { error: "ต้องเข้าสู่ระบบด้วยบัญชี Google ก่อนใช้งาน" },
         { status: 401 }
       );
     }
@@ -65,13 +65,16 @@ export async function POST(req: NextRequest) {
     }
 
     const allowed = isVoiceAccessAllowed({
+      uid: verifiedUser.uid,
       email: verifiedUser.email,
       emailVerified: verifiedUser.emailVerified,
-      providerData: [{ providerId: verifiedUser.signInProvider }],
+      providerData: verifiedUser.signInProvider
+        ? [{ providerId: verifiedUser.signInProvider }]
+        : [],
     });
     if (!allowed) {
       return NextResponse.json(
-        { error: "บัญชีนี้ไม่มีสิทธิ์ใช้งานฟีเจอร์เสียงพากย์" },
+        { error: "กรุณาเข้าสู่ระบบด้วยบัญชี Google ก่อนใช้งาน" },
         { status: 403 }
       );
     }

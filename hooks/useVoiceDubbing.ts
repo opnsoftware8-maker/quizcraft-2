@@ -347,7 +347,7 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
 
       const idToken = await auth.currentUser?.getIdToken().catch(() => null);
       if (!idToken) {
-        const msg = "กรุณาเข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาตก่อนใช้งาน";
+        const msg = "กรุณาเข้าสู่ระบบด้วยบัญชี Google ก่อนใช้งาน";
         setVoiceError(msg);
         return { ok: false, error: msg };
       }

@@ -150,7 +150,7 @@ export function VoiceSettingsModal({
       if (!idToken) {
         setConnStatus({
           type: "error",
-          message: "กรุณาเข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาตก่อน",
+          message: "กรุณาเข้าสู่ระบบด้วยบัญชี Google ก่อนใช้งาน",
         });
         return;
       }
