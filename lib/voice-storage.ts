@@ -1,6 +1,10 @@
 import { markdownToCleanPlainText } from "@/lib/plain-text";
 
 export type F5ModelVersion = "v1" | "v2";
+export type VoiceBackendProvider = "huggingface" | "colab";
+
+export const DEFAULT_HF_SPACE_URL =
+  "https://paomailbox-voiceclone-th-api.hf.space";
 
 export interface SavedCharacterVoice {
   id: string;
@@ -14,6 +18,8 @@ export interface SavedCharacterVoice {
 }
 
 export interface VoiceDubbingSettings {
+  provider: VoiceBackendProvider;
+  hfSpaceUrl: string;
   colabUrl: string;
   autoPlayThai: boolean;
   modelVersion: F5ModelVersion;
@@ -25,6 +31,8 @@ export interface VoiceDubbingSettings {
 }
 
 export const DEFAULT_VOICE_SETTINGS: VoiceDubbingSettings = {
+  provider: "huggingface",
+  hfSpaceUrl: DEFAULT_HF_SPACE_URL,
   colabUrl: "",
   autoPlayThai: false,
   modelVersion: "v1",
@@ -48,7 +56,11 @@ export function loadVoiceSettings(): VoiceDubbingSettings {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_VOICE_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<VoiceDubbingSettings>;
+    const rawHf =
+      typeof parsed.hfSpaceUrl === "string" ? parsed.hfSpaceUrl.trim() : "";
     return {
+      provider: parsed.provider === "colab" ? "colab" : "huggingface",
+      hfSpaceUrl: rawHf || DEFAULT_HF_SPACE_URL,
       colabUrl: typeof parsed.colabUrl === "string" ? parsed.colabUrl.trim() : "",
       autoPlayThai: Boolean(parsed.autoPlayThai),
       modelVersion: parsed.modelVersion === "v2" ? "v2" : "v1",

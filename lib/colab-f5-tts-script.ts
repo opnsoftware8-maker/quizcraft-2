@@ -1,8 +1,11 @@
-export const COLAB_CELL_1_INSTALL = `# Cell 1: ติดตั้ง F5-TTS-THAI และตัวเปิดลิงก์ฟรี (รันครั้งเดียวตอนเปิด Colab)
-!pip install -q f5-tts-th fastapi uvicorn python-multipart soundfile
+export const COLAB_CELL_1_INSTALL = `# Cell 1: เช็ค GPU + ติดตั้ง F5-TTS-THAI แบบไม่ทับ PyTorch/CUDA ของ Colab
+!nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || echo "WARNING: เครื่องนี้ยังไม่ได้เชื่อมต่อ GPU จริง (เป็น CPU VM)"
+!pip install -q cached_path jieba pydub pypinyin soundfile torchdiffeq vocos "x_transformers>=1.31.14" pythainlp python-crfsuite ssg fastapi uvicorn python-multipart
+!pip install -q --no-deps f5-tts-th
+!python3 -c "import subprocess, sys, torch; has_nv = subprocess.run(['nvidia-smi'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0; print('PyTorch:', torch.__version__, '| CUDA:', torch.cuda.is_available()); sys.exit(0 if (not has_nv or torch.cuda.is_available()) else 42)" || pip install -q --force-reinstall torch torchaudio --index-url https://download.pytorch.org/whl/cu124
 !wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared
 !chmod +x /usr/local/bin/cloudflared
-print("ติดตั้งเรียบร้อย! แนะนำกด Runtime > Restart session 1 ครั้ง แล้วไปรัน Cell 2 ได้เลย")`;
+print("ติดตั้งเรียบร้อย! ไปกดรัน Cell 2 ต่อได้เลย")`;
 
 export const COLAB_CELL_2_SERVER = `# Cell 2: เปิดเซิร์ฟเวอร์พากย์เสียงภาษาไทย F5-TTS-THAI + แจกลิงก์นำกลับไปใส่เว็บ QuizCraft
 import io
@@ -47,9 +50,11 @@ from f5_tts_th.tts import TTS
 
 HAS_CUDA = torch.cuda.is_available()
 DEVICE_NAME = torch.cuda.get_device_name(0) if HAS_CUDA else "CPU (ช้ามาก/อาจหลุด)"
+nv_check = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True)
+print(f"PyTorch: {torch.__version__} | CUDA พร้อมใช้: {HAS_CUDA} | การ์ดจอระบบ: {nv_check.stdout.strip() or 'ไม่พบการ์ดจอใน VM นี้'}")
 print(f"อุปกรณ์ประมวลผล: {DEVICE_NAME}")
 if not HAS_CUDA:
-    print("คำเตือน: ไม่พบ GPU! ให้ไปที่ Runtime > Change runtime type > เลือก T4 GPU ไม่งั้นพากย์เสียงจะค้างหรือหลุด")
+    print("คำเตือน: ยังไม่ได้ใช้ GPU! ถ้าเลือก T4 GPU ไว้แล้วให้กดเมนู Runtime > Disconnect and delete runtime แล้วกด Connect ใหม่ (หรือโควตา GPU ฟรีวันนี้เต็ม)")
 
 app = FastAPI(title="QuizCraft F5-TTS-THAI Colab Bridge")
 app.add_middleware(

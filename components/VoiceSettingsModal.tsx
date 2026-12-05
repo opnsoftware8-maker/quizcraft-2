@@ -15,6 +15,8 @@ import {
   User,
   Terminal,
   Sparkles,
+  Cloud,
+  RotateCcw,
 } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
 import { auth } from "@/lib/firebase";
@@ -22,7 +24,9 @@ import { AiPersona } from "@/lib/firestore-personas";
 import {
   SavedCharacterVoice,
   VoiceDubbingSettings,
+  VoiceBackendProvider,
   F5ModelVersion,
+  DEFAULT_HF_SPACE_URL,
 } from "@/lib/voice-storage";
 import {
   COLAB_CELL_1_INSTALL,
@@ -31,7 +35,7 @@ import {
 
 import type { PendingVoiceAudio } from "@/hooks/useVoiceDubbing";
 
-function extractColabHttpsUrl(raw: string): string {
+function extractHttpsUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
   const match = trimmed.match(/https:\/\/[^\s"'<>]+/i);
@@ -65,7 +69,11 @@ interface VoiceSettingsModalProps {
   onTestVoice: (
     voiceId: string,
     sampleText: string,
-    colabUrlOverride?: string
+    overrides?: {
+      provider?: VoiceBackendProvider;
+      colabUrl?: string;
+      hfSpaceUrl?: string;
+    }
   ) => Promise<{ ok: boolean; error?: string }>;
   onPreviewReference: (voiceId: string) => void;
   onPlayPendingAudio: () => void;
@@ -96,6 +104,9 @@ export function VoiceSettingsModal({
   const { language } = useLanguage();
   const [activeTab, setActiveTab] = useState<"setup" | "colab">("setup");
   const [urlInput, setUrlInput] = useState<string>(settings.colabUrl);
+  const [hfUrlInput, setHfUrlInput] = useState<string>(
+    settings.hfSpaceUrl || DEFAULT_HF_SPACE_URL
+  );
   const [isTestingConn, setIsTestingConn] = useState<boolean>(false);
   const [connStatus, setConnStatus] = useState<{
     type: "idle" | "success" | "error";
@@ -128,10 +139,62 @@ export function VoiceSettingsModal({
 
   if (!isOpen) return null;
 
-  const handleSaveAndTestUrl = async () => {
-    const clean = extractColabHttpsUrl(urlInput);
+  const handleSaveAndTestHf = async (overrideUrl?: string) => {
+    const clean =
+      extractHttpsUrl(overrideUrl ?? hfUrlInput) || DEFAULT_HF_SPACE_URL;
+    setHfUrlInput(clean);
+    onUpdateSettings({ provider: "huggingface", hfSpaceUrl: clean });
+
+    setIsTestingConn(true);
+    setConnStatus({ type: "idle", message: "" });
+    try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) {
+        setConnStatus({
+          type: "error",
+          message: "กรุณาเข้าสู่ระบบด้วยบัญชี Google ก่อนใช้งาน",
+        });
+        return;
+      }
+
+      const res = await fetch("/api/tts-hf", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ action: "health", hfSpaceUrl: clean }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setConnStatus({
+          type: "success",
+          message: data.loaded
+            ? `เชื่อมต่อ ${data.engine || "F5-TTS-THAI"} สำเร็จ! โมเดลพร้อมพากย์เสียงทันที`
+            : `เชื่อมต่อ Hugging Face Space สำเร็จ! (การพากย์ครั้งแรกหลังพักเครื่องอาจใช้เวลาโหลดโมเดล ~1-2 นาที จากนั้นจะเร็วขึ้นเป็น ~10-15 วินาที)`,
+        });
+      } else {
+        setConnStatus({
+          type: "error",
+          message:
+            data?.error ||
+            "ไม่สามารถติดต่อ Hugging Face Space ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง",
+        });
+      }
+    } catch {
+      setConnStatus({
+        type: "error",
+        message: "ไม่สามารถตรวจสอบสถานะ Hugging Face Space ได้",
+      });
+    } finally {
+      setIsTestingConn(false);
+    }
+  };
+
+  const handleSaveAndTestColab = async () => {
+    const clean = extractHttpsUrl(urlInput);
     setUrlInput(clean);
-    onUpdateSettings({ colabUrl: clean });
+    onUpdateSettings({ provider: "colab", colabUrl: clean });
     if (!clean) {
       setConnStatus({
         type: "error",
@@ -233,7 +296,7 @@ export function VoiceSettingsModal({
       setUploadStatus({
         type: "success",
         message: wasTrimmed
-          ? `บันทึกเสียง "${voice.name}" แล้ว (ตัดความยาวคลิปเป็น ${voice.durationSec} วินาทีเพื่อให้เสถียรบน Colab)`
+          ? `บันทึกเสียง "${voice.name}" แล้ว (ตัดความยาวคลิปเป็น ${voice.durationSec} วินาทีเพื่อให้พากย์ได้เร็วและเสถียร)`
           : `บันทึกเสียง "${voice.name}" (${voice.durationSec} วินาที) ลงในเครื่องเรียบร้อยแล้ว`,
       });
     } catch (err: any) {
@@ -280,8 +343,8 @@ export function VoiceSettingsModal({
               </h2>
               <p className="text-xs text-[#6B6A65] truncate">
                 {language === "en"
-                  ? "Free single-user voice cloning via Google Colab · Thai audio only"
-                  : "เชื่อมต่อ Google Colab ฟรี พากย์เสียงภาษาไทยจากไฟล์เสียงตัวละครที่คุณอัปโหลด"}
+                  ? "Free Thai voice cloning via Hugging Face Space or Google Colab"
+                  : "ใช้ Hugging Face Space ฟรีบนมือถือได้เลย หรือสลับไปใช้ Google Colab"}
               </p>
             </div>
           </div>
@@ -319,7 +382,7 @@ export function VoiceSettingsModal({
             }`}
           >
             <Terminal className="w-3.5 h-3.5" />
-            <span>โค้ด Google Colab (ก๊อปวาง)</span>
+            <span>โค้ด Google Colab (สำรอง)</span>
           </button>
         </div>
 
@@ -340,57 +403,192 @@ export function VoiceSettingsModal({
 
           {activeTab === "setup" ? (
             <>
-              {/* 1. Colab URL */}
+              {/* 1. Backend Provider Selector */}
               <section className="rounded-2xl border border-[#E5E3DC] bg-white p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Link2 className="w-4 h-4 text-[#1F1E1D]" />
+                    <Cloud className="w-4 h-4 text-[#1F1E1D]" />
                     <h3 className="text-sm font-semibold text-[#1F1E1D]">
-                      1. ลิงก์เชื่อมต่อ Google Colab
+                      1. เลือกเซิร์ฟเวอร์พากย์เสียง
                     </h3>
                   </div>
+                  {settings.provider === "colab" && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("colab")}
+                      className="text-xs font-medium text-[#6B6A65] hover:text-[#1F1E1D] underline underline-offset-2 cursor-pointer"
+                    >
+                      ดูวิธีเปิดและก๊อปโค้ด Colab
+                    </button>
+                  )}
+                </div>
+
+                {/* Provider Switcher */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setActiveTab("colab")}
-                    className="text-xs font-medium text-[#6B6A65] hover:text-[#1F1E1D] underline underline-offset-2 cursor-pointer"
+                    onClick={() => {
+                      setConnStatus({ type: "idle", message: "" });
+                      onUpdateSettings({ provider: "huggingface" });
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      settings.provider === "huggingface"
+                        ? "border-[#1F1E1D] bg-[#FAF9F5]"
+                        : "border-[#E5E3DC] bg-white hover:bg-[#FAF9F5]/70"
+                    }`}
                   >
-                    ดูวิธีเปิดและก๊อปโค้ด Colab
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#1F1E1D] inline-flex items-center gap-1.5">
+                        <Cloud className="w-3.5 h-3.5" />
+                        Hugging Face Space (ฟรี)
+                      </span>
+                      {settings.provider === "huggingface" && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#1F1E1D] text-white text-[10px] font-medium">
+                          แนะนำบนมือถือ
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#6B6A65] mt-1 leading-snug">
+                      ไม่ต้องเปิด Colab ค้างไว้ พากย์ผ่านคลาวด์ได้ทันทีจากมือถือ (รอบละ ~10-15 วินาที)
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConnStatus({ type: "idle", message: "" });
+                      onUpdateSettings({ provider: "colab" });
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      settings.provider === "colab"
+                        ? "border-[#1F1E1D] bg-[#FAF9F5]"
+                        : "border-[#E5E3DC] bg-white hover:bg-[#FAF9F5]/70"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#1F1E1D] inline-flex items-center gap-1.5">
+                        <Terminal className="w-3.5 h-3.5" />
+                        Google Colab (ส่วนตัว)
+                      </span>
+                      {settings.provider === "colab" && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#1F1E1D] text-white text-[10px] font-medium">
+                          เลือกอยู่
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#6B6A65] mt-1 leading-snug">
+                      ต้องเปิดหน้า Colab ทิ้งไว้ (เหมาะกับคอมพิวเตอร์หรือใช้ T4 GPU)
+                    </p>
                   </button>
                 </div>
 
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="url"
-                    value={urlInput}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      const extracted = extractColabHttpsUrl(raw);
-                      const nextVal = extracted.startsWith("https://")
-                        ? extracted
-                        : raw;
-                      setUrlInput(nextVal);
-                      setConnStatus({ type: "idle", message: "" });
-                      if (!nextVal.trim() || extracted.startsWith("https://")) {
-                        onUpdateSettings({ colabUrl: extracted });
-                      }
-                    }}
-                    placeholder="https://xxxx-xxxx.trycloudflare.com"
-                    className="flex-1 px-3.5 py-2 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-sm font-mono text-[#1F1E1D] placeholder:text-[#8C8A84] focus:outline-none focus:border-[#1F1E1D]"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSaveAndTestUrl}
-                    disabled={isTestingConn}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F1E1D] hover:bg-[#33322F] text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 shrink-0"
-                  >
-                    {isTestingConn ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Check className="w-3.5 h-3.5" />
-                    )}
-                    <span>บันทึกและทดสอบ</span>
-                  </button>
-                </div>
+                {settings.provider === "huggingface" ? (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <div className="flex-1 relative flex items-center">
+                        <input
+                          type="url"
+                          value={hfUrlInput}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const extracted = extractHttpsUrl(raw);
+                            const nextVal = extracted.startsWith("https://")
+                              ? extracted
+                              : raw;
+                            setHfUrlInput(nextVal);
+                            setConnStatus({ type: "idle", message: "" });
+                            if (
+                              !nextVal.trim() ||
+                              extracted.startsWith("https://")
+                            ) {
+                              onUpdateSettings({
+                                hfSpaceUrl: extracted || DEFAULT_HF_SPACE_URL,
+                              });
+                            }
+                          }}
+                          placeholder={DEFAULT_HF_SPACE_URL}
+                          className="w-full px-3.5 py-2 pr-9 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-xs sm:text-sm font-mono text-[#1F1E1D] placeholder:text-[#8C8A84] focus:outline-none focus:border-[#1F1E1D]"
+                        />
+                        {hfUrlInput !== DEFAULT_HF_SPACE_URL && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHfUrlInput(DEFAULT_HF_SPACE_URL);
+                              onUpdateSettings({
+                                hfSpaceUrl: DEFAULT_HF_SPACE_URL,
+                              });
+                              setConnStatus({ type: "idle", message: "" });
+                            }}
+                            title="กลับไปใช้ Space เริ่มต้น"
+                            aria-label="กลับไปใช้ Space เริ่มต้น"
+                            className="absolute right-2 p-1 rounded-md text-[#6B6A65] hover:text-[#1F1E1D] cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveAndTestHf()}
+                        disabled={isTestingConn}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F1E1D] hover:bg-[#33322F] text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 shrink-0"
+                      >
+                        {isTestingConn ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                        <span>เช็คสถานะเซิร์ฟเวอร์</span>
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[#6B6A65] leading-relaxed">
+                      พร้อมใช้ทันทีด้วย Space สาธารณะฟรี (F5-TTS-THAI) — แค่อัปโหลดเสียงตัวละครด้านล่างแล้วกดฟังได้เลย
+                      หาก Space ไม่ได้ถูกใช้งานนานอาจใช้เวลาตื่นตัว ~1-2 นาทีในครั้งแรกเท่านั้น
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <div className="flex-1 relative flex items-center">
+                        <Link2 className="w-3.5 h-3.5 text-[#8C8A84] absolute left-3 pointer-events-none" />
+                        <input
+                          type="url"
+                          value={urlInput}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const extracted = extractHttpsUrl(raw);
+                            const nextVal = extracted.startsWith("https://")
+                              ? extracted
+                              : raw;
+                            setUrlInput(nextVal);
+                            setConnStatus({ type: "idle", message: "" });
+                            if (
+                              !nextVal.trim() ||
+                              extracted.startsWith("https://")
+                            ) {
+                              onUpdateSettings({ colabUrl: extracted });
+                            }
+                          }}
+                          placeholder="https://xxxx-xxxx.trycloudflare.com"
+                          className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-sm font-mono text-[#1F1E1D] placeholder:text-[#8C8A84] focus:outline-none focus:border-[#1F1E1D]"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveAndTestColab()}
+                        disabled={isTestingConn}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F1E1D] hover:bg-[#33322F] text-white text-xs sm:text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 shrink-0"
+                      >
+                        {isTestingConn ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                        <span>บันทึกและทดสอบ</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {connStatus.type !== "idle" && (
                   <p
@@ -415,7 +613,7 @@ export function VoiceSettingsModal({
                 </div>
                 <p className="text-xs text-[#6B6A65] leading-relaxed">
                   แนะนำไฟล์เสียงตัวละครพูดชัด ไม่มีเสียงเพลง/เสียงรบกวน ความยาว 3–10 วินาที
-                  ระบบจะแปลงเป็น WAV 24kHz และเก็บไว้ในเครื่องให้อัตโนมัติแม้ปิด Colab ไปแล้ว
+                  ระบบจะแปลงเป็น WAV 24kHz และเก็บไว้ในเครื่องให้อัตโนมัติ
                 </p>
 
                 <form onSubmit={handleSaveVoice} className="space-y-3">
@@ -603,15 +801,31 @@ export function VoiceSettingsModal({
                                   if (isTestPlaying || isTestLoading) {
                                     onStopPlayback();
                                   } else {
-                                    const cleanUrl = extractColabHttpsUrl(urlInput);
-                                    if (cleanUrl && cleanUrl !== settings.colabUrl) {
-                                      onUpdateSettings({ colabUrl: cleanUrl });
+                                    const cleanColabUrl = extractHttpsUrl(urlInput);
+                                    const cleanHfUrl =
+                                      extractHttpsUrl(hfUrlInput) ||
+                                      DEFAULT_HF_SPACE_URL;
+                                    if (
+                                      settings.provider === "colab" &&
+                                      cleanColabUrl &&
+                                      cleanColabUrl !== settings.colabUrl
+                                    ) {
+                                      onUpdateSettings({ colabUrl: cleanColabUrl });
+                                    } else if (
+                                      settings.provider === "huggingface" &&
+                                      cleanHfUrl !== settings.hfSpaceUrl
+                                    ) {
+                                      onUpdateSettings({ hfSpaceUrl: cleanHfUrl });
                                     }
                                     void onTestVoice(
                                       v.id,
                                       sampleThaiText ||
                                         "สวัสดีครับ นี่คือเสียงพากย์ภาษาไทยทดสอบ",
-                                      cleanUrl || undefined
+                                      {
+                                        provider: settings.provider,
+                                        colabUrl: cleanColabUrl || undefined,
+                                        hfSpaceUrl: cleanHfUrl,
+                                      }
                                     );
                                   }
                                 }}
@@ -697,7 +911,7 @@ export function VoiceSettingsModal({
                         พากย์เสียงคำตอบ AI อัตโนมัติ (เฉพาะข้อความภาษาไทย)
                       </div>
                       <div className="text-[11px] text-[#6B6A65]">
-                        เมื่อ AI ตอบข้อความภาษาไทยเสร็จ จะส่งไปพากย์ผ่าน Colab และเล่นให้อัตโนมัติ
+                        เมื่อ AI ตอบข้อความภาษาไทยเสร็จ จะส่งไปพากย์และเล่นให้อัตโนมัติ
                       </div>
                     </div>
                     <input
@@ -716,15 +930,24 @@ export function VoiceSettingsModal({
                         รุ่นโมเดล F5-TTS-THAI
                       </label>
                       <select
-                        value={settings.modelVersion}
+                        value={
+                          settings.provider === "huggingface"
+                            ? "v1"
+                            : settings.modelVersion
+                        }
+                        disabled={settings.provider === "huggingface"}
                         onChange={(e) =>
                           onUpdateSettings({
                             modelVersion: e.target.value as F5ModelVersion,
                           })
                         }
-                        className="w-full px-3 py-1.5 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-xs text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D]"
+                        className="w-full px-3 py-1.5 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-xs text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D] disabled:opacity-60"
                       >
-                        <option value="v1">v1 — เสียงธรรมชาติ โคลนโทนตัวละครดีที่สุด</option>
+                        <option value="v1">
+                          {settings.provider === "huggingface"
+                            ? "v1 — ใช้โมเดลไทย v1 อัตโนมัติบน Hugging Face"
+                            : "v1 — เสียงธรรมชาติ โคลนโทนตัวละครดีที่สุด"}
+                        </option>
                         <option value="v2">v2 — เน้นออกเสียงคำไทยยากๆ แม่นขึ้น (IPA)</option>
                       </select>
                     </div>

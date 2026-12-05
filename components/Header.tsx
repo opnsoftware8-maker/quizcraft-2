@@ -717,8 +717,8 @@ export function Header({
                       <Volume2 className="w-4 h-4 text-[#1F1E1D] shrink-0" />
                       <span>
                         {language === "en"
-                          ? "AI Voice (Colab)"
-                          : "เสียงพากย์ AI (Colab)"}
+                          ? "AI Voice Dubbing"
+                          : "เสียงพากย์ AI"}
                       </span>
                     </button>
                   )}

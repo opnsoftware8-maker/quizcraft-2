@@ -4,7 +4,9 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import {
   SavedCharacterVoice,
   VoiceDubbingSettings,
+  VoiceBackendProvider,
   DEFAULT_VOICE_SETTINGS,
+  DEFAULT_HF_SPACE_URL,
   loadVoiceSettings,
   saveVoiceSettings,
   listSavedVoices,
@@ -317,7 +319,9 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       targetKey: string;
       rawText: string;
       voice: SavedCharacterVoice;
+      providerOverride?: VoiceBackendProvider;
       colabUrlOverride?: string;
+      hfSpaceUrlOverride?: string;
       skipCache?: boolean;
     }): Promise<{
       ok: boolean;
@@ -329,10 +333,17 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       }
 
       const currentSettings = settingsRef.current;
+      const provider: VoiceBackendProvider =
+        options.providerOverride ?? currentSettings.provider ?? "huggingface";
       const colabUrl = (options.colabUrlOverride ?? currentSettings.colabUrl)
         .trim()
         .replace(/\/+$/, "");
-      if (!colabUrl) {
+      const hfSpaceUrl =
+        (options.hfSpaceUrlOverride ?? currentSettings.hfSpaceUrl)
+          .trim()
+          .replace(/\/+$/, "") || DEFAULT_HF_SPACE_URL;
+
+      if (provider === "colab" && !colabUrl) {
         const msg = "กรุณาใส่ลิงก์ Google Colab ก่อนกดสร้างเสียงพากย์";
         setVoiceError(msg);
         return { ok: false, error: msg, reason: "missing_config" };
@@ -353,6 +364,8 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       }
 
       const cacheKey = [
+        provider,
+        provider === "colab" ? colabUrl : hfSpaceUrl,
         options.targetKey,
         options.voice.id,
         options.voice.refText,
@@ -379,22 +392,35 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       abortRef.current = controller;
 
       try {
-        const res = await fetch("/api/tts-colab", {
+        const endpoint =
+          provider === "colab" ? "/api/tts-colab" : "/api/tts-hf";
+        const payload =
+          provider === "colab"
+            ? {
+                colabUrl,
+                text: cleanThai,
+                refAudioBase64: options.voice.audioBase64,
+                refText: options.voice.refText,
+                model: currentSettings.modelVersion,
+                speed: currentSettings.speed,
+                step: currentSettings.step,
+                cfg: currentSettings.cfg,
+              }
+            : {
+                hfSpaceUrl,
+                text: cleanThai,
+                refAudioBase64: options.voice.audioBase64,
+                refText: options.voice.refText,
+                speed: currentSettings.speed,
+              };
+
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${idToken}`,
           },
-          body: JSON.stringify({
-            colabUrl,
-            text: cleanThai,
-            refAudioBase64: options.voice.audioBase64,
-            refText: options.voice.refText,
-            model: currentSettings.modelVersion,
-            speed: currentSettings.speed,
-            step: currentSettings.step,
-            cfg: currentSettings.cfg,
-          }),
+          body: JSON.stringify(payload),
           signal: controller.signal,
         });
 
@@ -423,7 +449,10 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
           return { ok: false };
         }
         const msg =
-          err?.message || "ไม่สามารถสร้างเสียงพากย์จาก Google Colab ได้";
+          err?.message ||
+          (provider === "colab"
+            ? "ไม่สามารถสร้างเสียงพากย์จาก Google Colab ได้"
+            : "ไม่สามารถสร้างเสียงพากย์จาก Hugging Face Space ได้");
         setVoiceError(msg);
         setLoadingMessageId(null);
         return { ok: false, error: msg };
@@ -483,7 +512,11 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
     async (
       voiceId: string,
       sampleText: string,
-      colabUrlOverride?: string
+      overrides?: {
+        provider?: VoiceBackendProvider;
+        colabUrl?: string;
+        hfSpaceUrl?: string;
+      }
     ) => {
       if (!enabled) {
         return { ok: false };
@@ -504,7 +537,9 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         targetKey: testKey,
         rawText: sampleText,
         voice: target,
-        colabUrlOverride,
+        providerOverride: overrides?.provider,
+        colabUrlOverride: overrides?.colabUrl,
+        hfSpaceUrlOverride: overrides?.hfSpaceUrl,
       });
     },
     [
@@ -546,7 +581,9 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
   );
 
   const isVoiceConfigured =
-    enabled && Boolean(settings.colabUrl.trim()) && voices.length > 0;
+    enabled &&
+    voices.length > 0 &&
+    (settings.provider === "huggingface" || Boolean(settings.colabUrl.trim()));
 
   return {
     settings: enabled ? (settings ?? DEFAULT_VOICE_SETTINGS) : DEFAULT_VOICE_SETTINGS,
