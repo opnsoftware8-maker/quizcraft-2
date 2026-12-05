@@ -36,7 +36,7 @@ interface HeaderProps {
   onChangePage: (page: AppPage) => void;
   onOpenApiKeyModal: () => void;
   onOpenPersonaModal: () => void;
-  onOpenVoiceSettings: () => void;
+  onOpenVoiceSettings?: () => void;
   onOpenFeedback: () => void;
   onNewChat: () => void;
   personas: AiPersona[];
@@ -704,22 +704,24 @@ export function Header({
                     <span>{language === "en" ? "Personas" : "บุคลิก"}</span>
                   </button>
 
-                  <button
-                    type="button"
-                    id="sidebar-voice-settings-btn"
-                    onClick={() => {
-                      setIsOpen(false);
-                      onOpenVoiceSettings();
-                    }}
-                    className="w-full flex items-center gap-3.5 px-3 py-2 rounded-xl text-sm font-medium text-[#1F1E1D] hover:bg-[#EFECE4] transition-colors cursor-pointer text-left"
-                  >
-                    <Volume2 className="w-4 h-4 text-[#1F1E1D] shrink-0" />
-                    <span>
-                      {language === "en"
-                        ? "AI Voice (Colab)"
-                        : "เสียงพากย์ AI (Colab)"}
-                    </span>
-                  </button>
+                  {onOpenVoiceSettings && (
+                    <button
+                      type="button"
+                      id="sidebar-voice-settings-btn"
+                      onClick={() => {
+                        setIsOpen(false);
+                        onOpenVoiceSettings();
+                      }}
+                      className="w-full flex items-center gap-3.5 px-3 py-2 rounded-xl text-sm font-medium text-[#1F1E1D] hover:bg-[#EFECE4] transition-colors cursor-pointer text-left"
+                    >
+                      <Volume2 className="w-4 h-4 text-[#1F1E1D] shrink-0" />
+                      <span>
+                        {language === "en"
+                          ? "AI Voice (Colab)"
+                          : "เสียงพากย์ AI (Colab)"}
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

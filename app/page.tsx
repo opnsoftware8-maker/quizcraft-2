@@ -19,6 +19,7 @@ import { type ChatUploadedFile, MAX_CHAT_FILES } from "@/lib/chat-files";
 import { tableToTsv } from "@/lib/structured-table";
 import { useLanguage } from "@/lib/language-context";
 import { useFirebase } from "@/lib/firebase-context";
+import { isVoiceAccessAllowed } from "@/lib/voice-access";
 import { retryDynamicImport } from "@/lib/chunk-recovery";
 
 const LearningStudio = dynamic(
@@ -81,6 +82,8 @@ function formatMessageForStudio(msg: ChatMessage): string {
 
 function ChatWorkspace({ userId }: { userId: string }) {
   const { language } = useLanguage();
+  const { user } = useFirebase();
+  const canUseVoice = isVoiceAccessAllowed(user);
   const core = useOpenSolverCore();
   const personaState = usePersonas(userId, {
     customApiKey: core.customApiKey,
@@ -140,7 +143,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
   const [isFeedbackOpen, setIsFeedbackOpen] = useState<boolean>(false);
   const [isVoiceSettingsOpen, setIsVoiceSettingsOpen] = useState<boolean>(false);
 
-  const voice = useVoiceDubbing();
+  const voice = useVoiceDubbing({ enabled: canUseVoice });
   const prevStreamingRef = useRef<boolean>(false);
   const autoDubbedIdsRef = useRef<Set<string>>(new Set());
 
@@ -240,6 +243,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
 
   const handlePlayMessageVoice = useCallback(
     async (msg: ChatMessage) => {
+      if (!canUseVoice) return;
       const res = await voice.playMessageVoice(
         msg.id,
         msg.content,
@@ -249,11 +253,11 @@ function ChatWorkspace({ userId }: { userId: string }) {
         setIsVoiceSettingsOpen(true);
       }
     },
-    [personaState.activePersonaId, voice]
+    [canUseVoice, personaState.activePersonaId, voice]
   );
 
-  const autoPlayThai = voice.settings.autoPlayThai;
-  const isVoiceConfigured = voice.isVoiceConfigured;
+  const autoPlayThai = canUseVoice && voice.settings.autoPlayThai;
+  const isVoiceConfigured = canUseVoice && voice.isVoiceConfigured;
   const playMessageVoiceFn = voice.playMessageVoice;
 
   useEffect(() => {
@@ -261,6 +265,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
     prevStreamingRef.current = chat.isStreaming;
 
     if (
+      canUseVoice &&
       wasStreaming &&
       !chat.isStreaming &&
       autoPlayThai &&
@@ -280,6 +285,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
     }
   }, [
     autoPlayThai,
+    canUseVoice,
     chat.isStreaming,
     chat.messages,
     isVoiceConfigured,
@@ -296,7 +302,9 @@ function ChatWorkspace({ userId }: { userId: string }) {
         onChangePage={handleChangePage}
         onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
         onOpenPersonaModal={() => setIsPersonaModalOpen(true)}
-        onOpenVoiceSettings={() => setIsVoiceSettingsOpen(true)}
+        onOpenVoiceSettings={
+          canUseVoice ? () => setIsVoiceSettingsOpen(true) : undefined
+        }
         onOpenFeedback={() => setIsFeedbackOpen(true)}
         onNewChat={handleNewChat}
         personas={personaState.personas}
@@ -333,14 +341,14 @@ function ChatWorkspace({ userId }: { userId: string }) {
                     onFeedback={chat.toggleFeedback}
                     onCreateQuizFromMessage={handleCreateQuizFromMessage}
                     onSummarizeFromMessage={handleSummarizeFromMessage}
-                    onPlayVoice={handlePlayMessageVoice}
-                    loadingVoiceMsgId={voice.loadingMessageId}
-                    playingVoiceMsgId={voice.playingMessageId}
+                    onPlayVoice={canUseVoice ? handlePlayMessageVoice : undefined}
+                    loadingVoiceMsgId={canUseVoice ? voice.loadingMessageId : null}
+                    playingVoiceMsgId={canUseVoice ? voice.playingMessageId : null}
                     personas={personaState.personas}
                     emotions={personaState.emotions}
                     activePersona={personaState.activePersona}
                   />
-                  {voice.voiceError && !isVoiceSettingsOpen && (
+                  {canUseVoice && voice.voiceError && !isVoiceSettingsOpen && (
                     <div className="px-4 pb-1.5">
                       <div className="max-w-3xl mx-auto rounded-xl border border-[#DFDDD6] bg-white px-3 py-2 text-xs text-[#1F1E1D] flex items-center justify-between gap-2 shadow-xs">
                         <div className="flex items-center gap-2 min-w-0">
@@ -470,7 +478,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
         onClose={() => setIsFeedbackOpen(false)}
       />
 
-      {isVoiceSettingsOpen && (
+      {canUseVoice && isVoiceSettingsOpen && (
         <VoiceSettingsModal
           isOpen={isVoiceSettingsOpen}
           onClose={() => setIsVoiceSettingsOpen(false)}

@@ -15,9 +15,11 @@ import {
   prepareThaiSpeechText,
 } from "@/lib/voice-storage";
 
-export function useVoiceDubbing() {
+import { auth } from "@/lib/firebase";
+
+export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) {
   const [settings, setSettings] = useState<VoiceDubbingSettings>(() =>
-    loadVoiceSettings()
+    enabled ? loadVoiceSettings() : DEFAULT_VOICE_SETTINGS
   );
   const [voices, setVoices] = useState<SavedCharacterVoice[]>([]);
   const [isVoicesLoaded, setIsVoicesLoaded] = useState<boolean>(false);
@@ -41,6 +43,9 @@ export function useVoiceDubbing() {
   }, [voices]);
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
     let active = true;
     listSavedVoices()
       .then((loaded) => {
@@ -55,7 +60,7 @@ export function useVoiceDubbing() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [enabled]);
 
   const stopPlayback = useCallback(() => {
     abortRef.current?.abort();
@@ -220,6 +225,17 @@ export function useVoiceDubbing() {
       voice: SavedCharacterVoice;
       skipCache?: boolean;
     }): Promise<{ ok: boolean; error?: string; reason?: "missing_config" | "no_thai" }> => {
+      if (!enabled) {
+        return { ok: false };
+      }
+
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) {
+        const msg = "กรุณาเข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาตก่อนใช้งาน";
+        setVoiceError(msg);
+        return { ok: false, error: msg };
+      }
+
       const currentSettings = settingsRef.current;
       const colabUrl = currentSettings.colabUrl.trim();
       if (!colabUrl) {
@@ -254,7 +270,10 @@ export function useVoiceDubbing() {
       try {
         const res = await fetch("/api/tts-colab", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
           body: JSON.stringify({
             colabUrl,
             text: cleanThai,
@@ -298,7 +317,7 @@ export function useVoiceDubbing() {
         return { ok: false, error: msg };
       }
     },
-    [playAudioBlob, stopPlayback]
+    [enabled, playAudioBlob, stopPlayback]
   );
 
   const playMessageVoice = useCallback(
@@ -307,6 +326,9 @@ export function useVoiceDubbing() {
       rawText: string,
       personaId?: string
     ): Promise<{ ok: boolean; error?: string; reason?: "missing_config" | "no_thai" }> => {
+      if (!enabled) {
+        return { ok: false };
+      }
       if (playingMessageId === messageId || loadingMessageId === messageId) {
         stopPlayback();
         return { ok: true };
@@ -329,11 +351,14 @@ export function useVoiceDubbing() {
         voice: resolved,
       });
     },
-    [loadingMessageId, playingMessageId, stopPlayback, synthesizeAndPlay]
+    [enabled, loadingMessageId, playingMessageId, stopPlayback, synthesizeAndPlay]
   );
 
   const testVoice = useCallback(
     async (voiceId: string, sampleText: string) => {
+      if (!enabled) {
+        return { ok: false };
+      }
       const target = voicesRef.current.find((v) => v.id === voiceId);
       if (!target) {
         return { ok: false, error: "ไม่พบไฟล์เสียงตัวละครที่เลือก" };
@@ -345,11 +370,12 @@ export function useVoiceDubbing() {
         skipCache: true,
       });
     },
-    [synthesizeAndPlay]
+    [enabled, synthesizeAndPlay]
   );
 
   const previewReferenceClip = useCallback(
     (voiceId: string) => {
+      if (!enabled) return;
       const previewKey = `ref:${voiceId}`;
       if (playingMessageId === previewKey) {
         stopPlayback();
@@ -369,16 +395,16 @@ export function useVoiceDubbing() {
         setVoiceError("ไม่สามารถเล่นไฟล์เสียงต้นแบบได้");
       }
     },
-    [playAudioBlob, playingMessageId, stopPlayback]
+    [enabled, playAudioBlob, playingMessageId, stopPlayback]
   );
 
   const isVoiceConfigured =
-    Boolean(settings.colabUrl.trim()) && voices.length > 0;
+    enabled && Boolean(settings.colabUrl.trim()) && voices.length > 0;
 
   return {
-    settings: settings ?? DEFAULT_VOICE_SETTINGS,
-    voices,
-    isVoicesLoaded,
+    settings: enabled ? (settings ?? DEFAULT_VOICE_SETTINGS) : DEFAULT_VOICE_SETTINGS,
+    voices: enabled ? voices : [],
+    isVoicesLoaded: enabled ? isVoicesLoaded : true,
     isVoiceConfigured,
     loadingMessageId,
     playingMessageId,

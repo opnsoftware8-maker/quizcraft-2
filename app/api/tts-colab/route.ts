@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { verifyFirebaseIdToken } from "@/lib/server-firebase-auth";
+import { isVoiceAccessAllowed } from "@/lib/voice-access";
 
 export const dynamic = "force-dynamic";
 
@@ -19,17 +21,23 @@ function parseSafeColabUrl(rawUrl: unknown): URL | null {
   }
 
   const host = parsed.hostname.toLowerCase();
+  const bareHost = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
   if (
-    !host ||
-    host === "localhost" ||
-    host === "metadata.google.internal" ||
-    host.endsWith(".local") ||
-    host === "::1" ||
-    host.startsWith("127.") ||
-    host.startsWith("10.") ||
-    host.startsWith("192.168.") ||
-    host.startsWith("169.254.") ||
-    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    !bareHost ||
+    bareHost === "localhost" ||
+    bareHost === "metadata.google.internal" ||
+    bareHost.endsWith(".local") ||
+    bareHost === "::" ||
+    bareHost === "::1" ||
+    bareHost === "0.0.0.0" ||
+    bareHost.startsWith("127.") ||
+    bareHost.startsWith("10.") ||
+    bareHost.startsWith("192.168.") ||
+    bareHost.startsWith("169.254.") ||
+    bareHost.startsWith("fc") ||
+    bareHost.startsWith("fd") ||
+    bareHost.startsWith("fe80:") ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(bareHost)
   ) {
     return null;
   }
@@ -39,6 +47,35 @@ function parseSafeColabUrl(rawUrl: unknown): URL | null {
 
 export async function POST(req: NextRequest) {
   try {
+    const authHeader = req.headers.get("authorization") || "";
+    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (!bearerMatch?.[1]) {
+      return NextResponse.json(
+        { error: "ต้องเข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาตก่อนใช้งาน" },
+        { status: 401 }
+      );
+    }
+
+    const verifiedUser = await verifyFirebaseIdToken(bearerMatch[1]);
+    if (!verifiedUser) {
+      return NextResponse.json(
+        { error: "โทเคนยืนยันตัวตนไม่ถูกต้องหรือหมดอายุ" },
+        { status: 401 }
+      );
+    }
+
+    const allowed = isVoiceAccessAllowed({
+      email: verifiedUser.email,
+      emailVerified: verifiedUser.emailVerified,
+      providerData: [{ providerId: verifiedUser.signInProvider }],
+    });
+    if (!allowed) {
+      return NextResponse.json(
+        { error: "บัญชีนี้ไม่มีสิทธิ์ใช้งานฟีเจอร์เสียงพากย์" },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json();
     const safeUrl = parseSafeColabUrl(body?.colabUrl);
     if (!safeUrl) {
@@ -57,6 +94,7 @@ export async function POST(req: NextRequest) {
       try {
         const res = await fetch(`${baseUrl}/health`, {
           method: "GET",
+          redirect: "error",
           signal: AbortSignal.timeout(10000),
         });
         const data = await res.json().catch(() => null);
@@ -137,6 +175,7 @@ export async function POST(req: NextRequest) {
     const upstreamRes = await fetch(`${baseUrl}/tts`, {
       method: "POST",
       body: form,
+      redirect: "error",
       signal: AbortSignal.timeout(90000),
     });
 

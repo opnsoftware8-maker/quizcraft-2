@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
+import { auth } from "@/lib/firebase";
 import { AiPersona } from "@/lib/firestore-personas";
 import {
   SavedCharacterVoice,
@@ -129,9 +130,21 @@ export function VoiceSettingsModal({
     setIsTestingConn(true);
     setConnStatus({ type: "idle", message: "" });
     try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) {
+        setConnStatus({
+          type: "error",
+          message: "กรุณาเข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาตก่อน",
+        });
+        return;
+      }
+
       const res = await fetch("/api/tts-colab", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({ action: "health", colabUrl: clean }),
       });
       const data = await res.json();
