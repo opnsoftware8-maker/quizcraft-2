@@ -165,13 +165,23 @@ export function VoiceSettingsModal({
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        setConnStatus({
-          type: "success",
-          message:
-            language === "en"
-              ? "Connected to F5-TTS-THAI on Colab successfully."
-              : "เชื่อมต่อ F5-TTS-THAI บน Google Colab สำเร็จ พร้อมพากย์เสียงแล้ว",
-        });
+        if (data.hasGpu === false) {
+          setConnStatus({
+            type: "error",
+            message:
+              language === "en"
+                ? "Connected, but Colab is running on CPU (no GPU). Switch Runtime > Change runtime type > T4 GPU or synthesis will stall/disconnect."
+                : "เชื่อมต่อได้แล้ว แต่ Colab กำลังใช้ CPU (ไม่ได้เปิด T4 GPU) ทำให้ค้างและหลุดได้ ให้เปลี่ยน Runtime > Change runtime type > T4 GPU บน Colab ครับ",
+          });
+        } else {
+          setConnStatus({
+            type: "success",
+            message:
+              language === "en"
+                ? `Connected to F5-TTS-THAI on Colab${data.device ? ` (${data.device})` : ""}.`
+                : `เชื่อมต่อ F5-TTS-THAI สำเร็จ${data.device ? ` (${data.device})` : ""} พร้อมพากย์เสียงแล้ว`,
+          });
+        }
       } else {
         setConnStatus({
           type: "error",

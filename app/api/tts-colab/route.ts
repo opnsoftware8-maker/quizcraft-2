@@ -110,6 +110,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           ok: true,
           engine: data.engine || "f5-tts-th",
+          hasGpu: typeof data.has_gpu === "boolean" ? data.has_gpu : undefined,
+          device: typeof data.device === "string" ? data.device : undefined,
           loadedModels: Array.isArray(data.loaded_models) ? data.loaded_models : [],
         });
       } catch (err: any) {
@@ -137,8 +139,8 @@ export async function POST(req: NextRequest) {
         : 0.95;
     const step =
       typeof body?.step === "number" && Number.isFinite(body.step)
-        ? Math.max(12, Math.min(48, Math.round(body.step)))
-        : 28;
+        ? Math.max(12, Math.min(40, Math.round(body.step)))
+        : 20;
     const cfg =
       typeof body?.cfg === "number" && Number.isFinite(body.cfg)
         ? Math.max(1.0, Math.min(4.0, body.cfg))
@@ -176,7 +178,7 @@ export async function POST(req: NextRequest) {
       method: "POST",
       body: form,
       redirect: "error",
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(180000),
     });
 
     if (!upstreamRes.ok) {

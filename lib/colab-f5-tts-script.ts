@@ -45,6 +45,12 @@ torchaudio.load = _safe_torchaudio_load
 
 from f5_tts_th.tts import TTS
 
+HAS_CUDA = torch.cuda.is_available()
+DEVICE_NAME = torch.cuda.get_device_name(0) if HAS_CUDA else "CPU (ช้ามาก/อาจหลุด)"
+print(f"อุปกรณ์ประมวลผล: {DEVICE_NAME}")
+if not HAS_CUDA:
+    print("คำเตือน: ไม่พบ GPU! ให้ไปที่ Runtime > Change runtime type > เลือก T4 GPU ไม่งั้นพากย์เสียงจะค้างหรือหลุด")
+
 app = FastAPI(title="QuizCraft F5-TTS-THAI Colab Bridge")
 app.add_middleware(
     CORSMiddleware,
@@ -66,7 +72,7 @@ def get_tts_model(version: str = "v1"):
             print(f"โหลดโมเดล {ver} เสร็จแล้ว!")
         return _models[ver]
 
-def split_thai_chunks(text: str, max_len: int = 170):
+def split_thai_chunks(text: str, max_len: int = 120):
     clean = re.sub(r"\\s+", " ", (text or "")).strip()
     if not clean:
         return []
@@ -103,29 +109,32 @@ def health():
     return {
         "ok": True,
         "engine": "f5-tts-th",
+        "has_gpu": HAS_CUDA,
+        "device": DEVICE_NAME,
         "loaded_models": list(_models.keys()),
     }
 
+# ใช้ def (sync) เพื่อให้ FastAPI รันใน threadpool ไม่บล็อก event loop ของ /health และ Cloudflare Tunnel
 @app.post("/tts")
-async def synthesize_thai_tts(
+def synthesize_thai_tts(
     gen_text: str = Form(...),
     ref_text: str = Form(""),
     model: str = Form("v1"),
     speed: float = Form(0.95),
-    step: int = Form(28),
+    step: int = Form(20),
     cfg: float = Form(2.0),
     ref_audio: UploadFile = File(...),
 ):
-    chunks = split_thai_chunks(gen_text, max_len=170)
+    chunks = split_thai_chunks(gen_text, max_len=120)
     if not chunks:
         raise HTTPException(status_code=400, detail="ไม่มีข้อความภาษาไทยสำหรับพากย์เสียง")
 
-    audio_bytes = await ref_audio.read()
+    audio_bytes = ref_audio.file.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="ไม่พบไฟล์เสียงตัวละครต้นแบบ")
 
     safe_speed = max(0.6, min(1.3, float(speed)))
-    safe_step = max(12, min(48, int(step)))
+    safe_step = max(12, min(40, int(step)))
     safe_cfg = max(1.0, min(4.0, float(cfg)))
 
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
@@ -138,25 +147,30 @@ async def synthesize_thai_tts(
         pause = np.zeros(int(24000 * 0.14), dtype=np.float32)
 
         with _model_lock:
-            for idx, chunk in enumerate(chunks):
-                print(f"[TTS] กำลังพากย์ท่อน {idx + 1}/{len(chunks)}: {chunk[:40]}...")
-                wav = tts.infer(
-                    ref_audio=tmp_path,
-                    ref_text=ref_text.strip(),
-                    gen_text=chunk,
-                    step=safe_step,
-                    cfg=safe_cfg,
-                    speed=safe_speed,
-                )
-                if isinstance(wav, tuple):
-                    wav = wav[0]
-                if hasattr(wav, "detach"):
-                    wav = wav.detach().cpu().numpy()
-                arr = np.asarray(wav, dtype=np.float32).flatten()
-                if arr.size > 0:
-                    pieces.append(arr)
-                    if idx < len(chunks) - 1:
-                        pieces.append(pause)
+            with torch.inference_mode():
+                for idx, chunk in enumerate(chunks):
+                    t0 = time.time()
+                    print(f"[TTS] ท่อน {idx + 1}/{len(chunks)} ({len(chunk)} ตัวอักษร, step={safe_step})...")
+                    wav = tts.infer(
+                        ref_audio=tmp_path,
+                        ref_text=ref_text.strip(),
+                        gen_text=chunk,
+                        step=safe_step,
+                        cfg=safe_cfg,
+                        speed=safe_speed,
+                    )
+                    if isinstance(wav, tuple):
+                        wav = wav[0]
+                    if hasattr(wav, "detach"):
+                        wav = wav.detach().cpu().numpy()
+                    arr = np.asarray(wav, dtype=np.float32).flatten()
+                    if arr.size > 0:
+                        pieces.append(arr)
+                        if idx < len(chunks) - 1:
+                            pieces.append(pause)
+                    print(f"[TTS] ท่อน {idx + 1} เสร็จใน {time.time() - t0:.1f}s")
+            if HAS_CUDA:
+                torch.cuda.empty_cache()
 
         if not pieces:
             raise HTTPException(status_code=500, detail="ไม่สามารถสังเคราะห์เสียงได้")
@@ -164,7 +178,7 @@ async def synthesize_thai_tts(
         full_wav = np.concatenate(pieces)
         out_buf = io.BytesIO()
         sf.write(out_buf, full_wav, 24000, format="WAV")
-        print(f"[TTS] สำเร็จ ({len(full_wav) / 24000:.2f} วินาที)")
+        print(f"[TTS] เสร็จสมบูรณ์ ({len(full_wav) / 24000:.2f} วินาที)")
         return Response(content=out_buf.getvalue(), media_type="audio/wav")
     except HTTPException:
         raise
@@ -187,7 +201,6 @@ def run_api():
 
 threading.Thread(target=run_api, daemon=True).start()
 
-# รอให้ FastAPI พร้อมก่อนค่อยเปิด Cloudflare Tunnel
 api_ready = False
 for _ in range(30):
     try:
@@ -226,7 +239,7 @@ for line in tunnel_proc.stdout:
         print("พร้อมใช้งานแล้ว! คัดลอก URL ด้านล่างไปวางในเว็บ QuizCraft:")
         print(url)
         print("=" * 60 + "\\n")
-        print("(เปิดหน้านี้ทิ้งไว้ห้ามกดหยุดระหว่างใช้งานพากย์เสียง)")
+        print("(เปิดหน้านี้ทิ้งไว้ห้ามกดหยุดหรือพับหน้าจอระหว่างใช้งานพากย์เสียง)")
 
 if not printed_url:
     print("ไม่สามารถเปิดลิงก์ Cloudflare Tunnel ได้ Log ล่าสุด:")

@@ -29,7 +29,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceDubbingSettings = {
   autoPlayThai: false,
   modelVersion: "v1",
   speed: 0.95,
-  step: 28,
+  step: 20,
   cfg: 2.0,
   activeVoiceId: "",
   personaVoiceMap: {},
@@ -39,7 +39,7 @@ const SETTINGS_STORAGE_KEY = "quizcraft_voice_settings_v1";
 const DB_NAME = "quizcraft_voice_db";
 const DB_VERSION = 1;
 const STORE_NAME = "voices";
-const MAX_REF_SECONDS = 15;
+const MAX_REF_SECONDS = 10;
 const TARGET_SAMPLE_RATE = 24000;
 
 export function loadVoiceSettings(): VoiceDubbingSettings {
@@ -58,8 +58,8 @@ export function loadVoiceSettings(): VoiceDubbingSettings {
           : 0.95,
       step:
         typeof parsed.step === "number" && Number.isFinite(parsed.step)
-          ? Math.max(12, Math.min(48, Math.round(parsed.step)))
-          : 28,
+          ? Math.max(12, Math.min(40, Math.round(parsed.step)))
+          : 20,
       cfg:
         typeof parsed.cfg === "number" && Number.isFinite(parsed.cfg)
           ? Math.max(1.0, Math.min(4.0, parsed.cfg))
@@ -304,7 +304,8 @@ export function prepareThaiSpeechText(raw: string): string {
     .replace(/=/g, " เท่ากับ ")
     .replace(/%/g, " เปอร์เซ็นต์ ")
     .replace(/[•▪▫◦★☆◆◇■□●○]/g, " ")
-    .replace(/[~_*^`#<>{}[\]\\]/g, " ")
+    .replace(/[~_*^`#<>{}[\]\\…]/g, " ")
+    .replace(/\.{2,}/g, " ")
     // Remove purely English words/tokens since user requested Thai-only dubbing
     .replace(/\b[A-Za-z][A-Za-z0-9._-]*\b/g, " ")
     .replace(/\s+/g, " ")
