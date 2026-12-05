@@ -407,6 +407,7 @@ export function useOpenSolverCore() {
     setCustomPrompt,
     customApiKey,
     setCustomApiKey,
+    isStorageLoaded,
     handleReset,
     handleContinueToModes,
     handleSummarizeNotes,
