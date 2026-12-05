@@ -230,7 +230,9 @@ export function EmptyChatPersonaHero({
 
       {/* Typewriter Greeting or First-Selection Loading Indicator Underneath */}
       <div className="mt-5 w-full flex items-center justify-center px-2">
-        {isGeneratingGreetings ? (
+        {greetings.length > 0 ? (
+          <GreetingTypewriter key={greetingsSignature} greetings={greetings} />
+        ) : isGeneratingGreetings ? (
           <div className="min-h-[3.25rem] inline-flex items-center gap-2 text-sm text-[#6B6A65]">
             <Loader2 className="w-4 h-4 animate-spin text-[#1F1E1D]" />
             <span>
@@ -239,8 +241,6 @@ export function EmptyChatPersonaHero({
                 : "กำลังสร้างคำทักทาย..."}
             </span>
           </div>
-        ) : greetings.length > 0 ? (
-          <GreetingTypewriter key={greetingsSignature} greetings={greetings} />
         ) : (
           <div className="min-h-[3.25rem]" aria-hidden="true" />
         )}

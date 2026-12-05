@@ -309,7 +309,9 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
 
       inFlightGreetingKeysRef.current.add(personaKey);
       sessionRefreshedKeysRef.current.add(personaKey);
-      setGeneratingGreetingPersonaId(personaKey);
+      if (!existingInStorage || existingInStorage.length === 0) {
+        setGeneratingGreetingPersonaId(personaKey);
+      }
 
       try {
         const res = await fetch("/api/generate-persona-greetings", {
@@ -384,7 +386,7 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
           targetKey,
           identity.name,
           identity.description,
-          { forceRefresh: true }
+          { forceRefresh: false }
         );
       }
     });
@@ -430,13 +432,12 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
           ? getDefaultPersonaIdentity(languageRef.current)
           : null;
 
-      const shouldRefresh = !sessionRefreshedKeysRef.current.has(targetKey);
       const greetingTask = identity
         ? ensureGreetingsForPersona(
             targetKey,
             identity.name,
             identity.description,
-            { forceRefresh: shouldRefresh }
+            { forceRefresh: false }
           )
         : Promise.resolve();
 
