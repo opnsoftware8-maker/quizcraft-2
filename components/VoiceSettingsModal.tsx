@@ -29,6 +29,16 @@ import {
   COLAB_CELL_2_SERVER,
 } from "@/lib/colab-f5-tts-script";
 
+import type { PendingVoiceAudio } from "@/hooks/useVoiceDubbing";
+
+function extractColabHttpsUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const match = trimmed.match(/https:\/\/[^\s"'<>]+/i);
+  const candidate = match ? match[0] : trimmed;
+  return candidate.replace(/[.,;)\]]+$/, "").replace(/\/+$/, "");
+}
+
 interface VoiceSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -37,6 +47,7 @@ interface VoiceSettingsModalProps {
   personas: AiPersona[];
   loadingMessageId: string | null;
   playingMessageId: string | null;
+  pendingAudio: PendingVoiceAudio | null;
   voiceError: string;
   onClearVoiceError: () => void;
   onUpdateSettings: (patch: Partial<VoiceDubbingSettings>) => void;
@@ -53,9 +64,11 @@ interface VoiceSettingsModalProps {
   onAssignPersonaVoice: (personaId: string, voiceId: string) => void;
   onTestVoice: (
     voiceId: string,
-    sampleText: string
+    sampleText: string,
+    colabUrlOverride?: string
   ) => Promise<{ ok: boolean; error?: string }>;
   onPreviewReference: (voiceId: string) => void;
+  onPlayPendingAudio: () => void;
   onStopPlayback: () => void;
 }
 
@@ -67,6 +80,7 @@ export function VoiceSettingsModal({
   personas,
   loadingMessageId,
   playingMessageId,
+  pendingAudio,
   voiceError,
   onClearVoiceError,
   onUpdateSettings,
@@ -76,6 +90,7 @@ export function VoiceSettingsModal({
   onAssignPersonaVoice,
   onTestVoice,
   onPreviewReference,
+  onPlayPendingAudio,
   onStopPlayback,
 }: VoiceSettingsModalProps) {
   const { language } = useLanguage();
@@ -114,7 +129,8 @@ export function VoiceSettingsModal({
   if (!isOpen) return null;
 
   const handleSaveAndTestUrl = async () => {
-    const clean = urlInput.trim().replace(/\/+$/, "");
+    const clean = extractColabHttpsUrl(urlInput);
+    setUrlInput(clean);
     onUpdateSettings({ colabUrl: clean });
     if (!clean) {
       setConnStatus({
@@ -337,8 +353,16 @@ export function VoiceSettingsModal({
                     type="url"
                     value={urlInput}
                     onChange={(e) => {
-                      setUrlInput(e.target.value);
+                      const raw = e.target.value;
+                      const extracted = extractColabHttpsUrl(raw);
+                      const nextVal = extracted.startsWith("https://")
+                        ? extracted
+                        : raw;
+                      setUrlInput(nextVal);
                       setConnStatus({ type: "idle", message: "" });
+                      if (!nextVal.trim() || extracted.startsWith("https://")) {
+                        onUpdateSettings({ colabUrl: extracted });
+                      }
                     }}
                     placeholder="https://xxxx-xxxx.trycloudflare.com"
                     className="flex-1 px-3.5 py-2 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-sm font-mono text-[#1F1E1D] placeholder:text-[#8C8A84] focus:outline-none focus:border-[#1F1E1D]"
@@ -485,6 +509,30 @@ export function VoiceSettingsModal({
                   )}
                 </div>
 
+                {voiceError && (
+                  <div className="rounded-xl border border-[#D4B8B4] bg-[#FDF4F3] px-3 py-2 text-xs text-[#8E2A23]">
+                    {voiceError}
+                  </div>
+                )}
+
+                {pendingAudio && (
+                  <div className="rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] p-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={onPlayPendingAudio}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1F1E1D] text-white text-xs font-medium cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>กดเล่นเสียงที่สร้างเสร็จแล้ว</span>
+                    </button>
+                    <audio
+                      controls
+                      src={pendingAudio.url}
+                      className="h-8 max-w-full flex-1 min-w-[180px]"
+                    />
+                  </div>
+                )}
+
                 {voices.length === 0 ? (
                   <p className="text-xs text-[#6B6A65] py-3 text-center">
                     ยังไม่มีไฟล์เสียงตัวละครที่บันทึกไว้ อัปโหลดไฟล์เสียงด้านบนได้เลย
@@ -545,10 +593,15 @@ export function VoiceSettingsModal({
                                   if (isTestPlaying || isTestLoading) {
                                     onStopPlayback();
                                   } else {
+                                    const cleanUrl = extractColabHttpsUrl(urlInput);
+                                    if (cleanUrl && cleanUrl !== settings.colabUrl) {
+                                      onUpdateSettings({ colabUrl: cleanUrl });
+                                    }
                                     void onTestVoice(
                                       v.id,
                                       sampleThaiText ||
-                                        "สวัสดีครับ นี่คือเสียงพากย์ภาษาไทยทดสอบ"
+                                        "สวัสดีครับ นี่คือเสียงพากย์ภาษาไทยทดสอบ",
+                                      cleanUrl || undefined
                                     );
                                   }
                                 }}

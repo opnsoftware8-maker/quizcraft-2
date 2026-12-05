@@ -2,7 +2,7 @@
 
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
-import { Loader2, Volume2, X } from "lucide-react";
+import { Loader2, Play, Volume2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Header, AppPage, ChatMode } from "@/components/Header";
 import { ChatComposer } from "@/components/ChatComposer";
@@ -348,36 +348,53 @@ function ChatWorkspace({ userId }: { userId: string }) {
                     emotions={personaState.emotions}
                     activePersona={personaState.activePersona}
                   />
-                  {canUseVoice && voice.voiceError && !isVoiceSettingsOpen && (
-                    <div className="px-4 pb-1.5">
-                      <div className="max-w-3xl mx-auto rounded-xl border border-[#DFDDD6] bg-white px-3 py-2 text-xs text-[#1F1E1D] flex items-center justify-between gap-2 shadow-xs">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Volume2 className="w-3.5 h-3.5 text-[#6B6A65] shrink-0" />
-                          <span className="truncate">{voice.voiceError}</span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              voice.clearVoiceError();
-                              setIsVoiceSettingsOpen(true);
-                            }}
-                            className="font-medium underline underline-offset-2 cursor-pointer"
-                          >
-                            ตั้งค่าเสียง
-                          </button>
-                          <button
-                            type="button"
-                            onClick={voice.clearVoiceError}
-                            aria-label="ปิดแจ้งเตือน"
-                            className="p-0.5 text-[#6B6A65] hover:text-[#1F1E1D] cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
+                  {canUseVoice &&
+                    (voice.voiceError || voice.pendingAudio) &&
+                    !isVoiceSettingsOpen && (
+                      <div className="px-4 pb-1.5">
+                        <div className="max-w-3xl mx-auto rounded-xl border border-[#DFDDD6] bg-white px-3 py-2 text-xs text-[#1F1E1D] flex flex-wrap items-center justify-between gap-2 shadow-xs">
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <Volume2 className="w-3.5 h-3.5 text-[#6B6A65] shrink-0" />
+                            <span className="truncate">
+                              {voice.voiceError || "สร้างเสียงพากย์พร้อมเล่นแล้ว"}
+                            </span>
+                          </div>
+                          {voice.pendingAudio && (
+                            <button
+                              type="button"
+                              onClick={voice.playPendingAudio}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1F1E1D] text-white text-xs font-medium cursor-pointer shrink-0"
+                            >
+                              <Play className="w-3 h-3" />
+                              <span>เล่นเสียง</span>
+                            </button>
+                          )}
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                voice.clearVoiceError();
+                                setIsVoiceSettingsOpen(true);
+                              }}
+                              className="font-medium underline underline-offset-2 cursor-pointer"
+                            >
+                              ตั้งค่าเสียง
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                voice.clearVoiceError();
+                                voice.stopPlayback();
+                              }}
+                              aria-label="ปิดแจ้งเตือน"
+                              className="p-0.5 text-[#6B6A65] hover:text-[#1F1E1D] cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )}
+                    )}
                   <div className="shrink-0 w-full px-3 sm:px-4 pb-3 sm:pb-4 pt-1 bg-[#FAF9F5]">
                     <div className="w-full max-w-3xl mx-auto">
                       <ChatComposer
@@ -487,6 +504,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
           personas={personaState.personas}
           loadingMessageId={voice.loadingMessageId}
           playingMessageId={voice.playingMessageId}
+          pendingAudio={voice.pendingAudio}
           voiceError={voice.voiceError}
           onClearVoiceError={voice.clearVoiceError}
           onUpdateSettings={voice.updateSettings}
@@ -496,6 +514,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
           onAssignPersonaVoice={voice.assignVoiceToPersona}
           onTestVoice={voice.testVoice}
           onPreviewReference={voice.previewReferenceClip}
+          onPlayPendingAudio={voice.playPendingAudio}
           onStopPlayback={voice.stopPlayback}
         />
       )}

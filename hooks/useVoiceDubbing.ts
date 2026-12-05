@@ -14,8 +14,15 @@ import {
   resolveVoiceForPersona,
   prepareThaiSpeechText,
 } from "@/lib/voice-storage";
-
 import { auth } from "@/lib/firebase";
+
+const SILENT_WAV_DATA_URI =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+export interface PendingVoiceAudio {
+  keyId: string;
+  url: string;
+}
 
 export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) {
   const [settings, setSettings] = useState<VoiceDubbingSettings>(() =>
@@ -25,10 +32,14 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
   const [isVoicesLoaded, setIsVoicesLoaded] = useState<boolean>(false);
   const [loadingMessageId, setLoadingMessageId] = useState<string | null>(null);
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
+  const [pendingAudio, setPendingAudio] = useState<PendingVoiceAudio | null>(
+    null
+  );
   const [voiceError, setVoiceError] = useState<string>("");
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const currentUrlRef = useRef<string | null>(null);
+  const pendingUrlRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const wavCacheRef = useRef<Map<string, Blob>>(new Map());
   const settingsRef = useRef<VoiceDubbingSettings>(settings);
@@ -62,27 +73,69 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
     };
   }, [enabled]);
 
+  const clearPendingAudio = useCallback(() => {
+    if (pendingUrlRef.current) {
+      URL.revokeObjectURL(pendingUrlRef.current);
+      pendingUrlRef.current = null;
+    }
+    setPendingAudio(null);
+  }, []);
+
   const stopPlayback = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
     if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
       audioRef.current.pause();
-      audioRef.current.src = "";
-      audioRef.current = null;
+      audioRef.current.removeAttribute("src");
+      audioRef.current.load();
     }
     if (currentUrlRef.current) {
       URL.revokeObjectURL(currentUrlRef.current);
       currentUrlRef.current = null;
     }
+    clearPendingAudio();
     setLoadingMessageId(null);
     setPlayingMessageId(null);
-  }, []);
+  }, [clearPendingAudio]);
 
   useEffect(() => {
     return () => {
       stopPlayback();
     };
   }, [stopPlayback]);
+
+  // Unlock persistent HTMLAudioElement synchronously inside user tap so mobile
+  // browsers allow playback even after a 5-25s Colab synthesis request.
+  const unlockAudioForMobile = useCallback(() => {
+    if (typeof window === "undefined") return;
+    try {
+      if (!audioRef.current) {
+        audioRef.current = new Audio();
+        audioRef.current.preload = "auto";
+      }
+      const el = audioRef.current;
+      el.muted = true;
+      el.src = SILENT_WAV_DATA_URI;
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === "function") {
+        playPromise
+          .then(() => {
+            el.pause();
+            el.currentTime = 0;
+            el.muted = false;
+          })
+          .catch(() => {
+            el.muted = false;
+          });
+      } else {
+        el.muted = false;
+      }
+    } catch {
+      // ignore unlock errors
+    }
+  }, []);
 
   const updateSettings = useCallback(
     (
@@ -190,17 +243,19 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       stopPlayback();
       const url = URL.createObjectURL(blob);
       currentUrlRef.current = url;
-      const audio = new Audio(url);
-      audioRef.current = audio;
+
+      if (!audioRef.current) {
+        audioRef.current = new Audio();
+      }
+      const audio = audioRef.current;
+      audio.muted = false;
+      audio.src = url;
       setPlayingMessageId(keyId);
 
       audio.onended = () => {
         if (currentUrlRef.current === url) {
           URL.revokeObjectURL(url);
           currentUrlRef.current = null;
-        }
-        if (audioRef.current === audio) {
-          audioRef.current = null;
         }
         setPlayingMessageId(null);
       };
@@ -211,35 +266,74 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       };
 
       audio.play().catch(() => {
-        setVoiceError("เบราว์เซอร์บล็อกการเล่นเสียงอัตโนมัติ กรุณากดปุ่มฟังอีกครั้ง");
-        stopPlayback();
+        // Keep a separate ObjectURL ready for immediate tap-to-play fallback
+        const fallbackUrl = URL.createObjectURL(blob);
+        if (pendingUrlRef.current) {
+          URL.revokeObjectURL(pendingUrlRef.current);
+        }
+        pendingUrlRef.current = fallbackUrl;
+        if (currentUrlRef.current === url) {
+          URL.revokeObjectURL(url);
+          currentUrlRef.current = null;
+        }
+        setPlayingMessageId(null);
+        setPendingAudio({ keyId, url: fallbackUrl });
+        setVoiceError(
+          "สร้างเสียงพากย์เสร็จแล้ว กดปุ่มเล่นเสียงด้านล่างเพื่อฟัง (เบราว์เซอร์มือถือบล็อกเล่นอัตโนมัติ)"
+        );
       });
     },
     [stopPlayback]
   );
+
+  const playPendingAudio = useCallback(() => {
+    if (!pendingAudio) return;
+    const { keyId, url } = pendingAudio;
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+    }
+    const audio = audioRef.current;
+    audio.muted = false;
+    audio.src = url;
+    setVoiceError("");
+    setPlayingMessageId(keyId);
+
+    audio.onended = () => {
+      clearPendingAudio();
+      setPlayingMessageId(null);
+    };
+    audio.onerror = () => {
+      clearPendingAudio();
+      setPlayingMessageId(null);
+      setVoiceError("ไม่สามารถเล่นไฟล์เสียงที่สร้างกลับมาได้");
+    };
+    audio.play().catch(() => {
+      setPlayingMessageId(null);
+    });
+  }, [clearPendingAudio, pendingAudio]);
 
   const synthesizeAndPlay = useCallback(
     async (options: {
       targetKey: string;
       rawText: string;
       voice: SavedCharacterVoice;
+      colabUrlOverride?: string;
       skipCache?: boolean;
-    }): Promise<{ ok: boolean; error?: string; reason?: "missing_config" | "no_thai" }> => {
+    }): Promise<{
+      ok: boolean;
+      error?: string;
+      reason?: "missing_config" | "no_thai";
+    }> => {
       if (!enabled) {
         return { ok: false };
       }
 
-      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
-      if (!idToken) {
-        const msg = "กรุณาเข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาตก่อนใช้งาน";
-        setVoiceError(msg);
-        return { ok: false, error: msg };
-      }
-
       const currentSettings = settingsRef.current;
-      const colabUrl = currentSettings.colabUrl.trim();
+      const colabUrl = (options.colabUrlOverride ?? currentSettings.colabUrl)
+        .trim()
+        .replace(/\/+$/, "");
       if (!colabUrl) {
-        const msg = "กรุณาใส่ลิงก์ Google Colab ในเมนูเสียงพากย์ AI ก่อนใช้งาน";
+        const msg = "กรุณาใส่ลิงก์ Google Colab ก่อนกดสร้างเสียงพากย์";
         setVoiceError(msg);
         return { ok: false, error: msg, reason: "missing_config" };
       }
@@ -251,7 +345,24 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         return { ok: false, error: msg, reason: "no_thai" };
       }
 
-      const cacheKey = `${options.targetKey}:${options.voice.id}:${currentSettings.modelVersion}:${currentSettings.speed}:${cleanThai.length}`;
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) {
+        const msg = "กรุณาเข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาตก่อนใช้งาน";
+        setVoiceError(msg);
+        return { ok: false, error: msg };
+      }
+
+      const cacheKey = [
+        options.targetKey,
+        options.voice.id,
+        options.voice.refText,
+        currentSettings.modelVersion,
+        currentSettings.speed,
+        currentSettings.step,
+        currentSettings.cfg,
+        cleanThai,
+      ].join("|");
+
       if (!options.skipCache) {
         const cached = wavCacheRef.current.get(cacheKey);
         if (cached) {
@@ -311,7 +422,8 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         if (err?.name === "AbortError") {
           return { ok: false };
         }
-        const msg = err?.message || "ไม่สามารถสร้างเสียงพากย์จาก Google Colab ได้";
+        const msg =
+          err?.message || "ไม่สามารถสร้างเสียงพากย์จาก Google Colab ได้";
         setVoiceError(msg);
         setLoadingMessageId(null);
         return { ok: false, error: msg };
@@ -325,7 +437,11 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       messageId: string,
       rawText: string,
       personaId?: string
-    ): Promise<{ ok: boolean; error?: string; reason?: "missing_config" | "no_thai" }> => {
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      reason?: "missing_config" | "no_thai";
+    }> => {
       if (!enabled) {
         return { ok: false };
       }
@@ -333,6 +449,8 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         stopPlayback();
         return { ok: true };
       }
+
+      unlockAudioForMobile();
 
       const resolved = resolveVoiceForPersona(
         voicesRef.current,
@@ -351,26 +469,52 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         voice: resolved,
       });
     },
-    [enabled, loadingMessageId, playingMessageId, stopPlayback, synthesizeAndPlay]
+    [
+      enabled,
+      loadingMessageId,
+      playingMessageId,
+      stopPlayback,
+      synthesizeAndPlay,
+      unlockAudioForMobile,
+    ]
   );
 
   const testVoice = useCallback(
-    async (voiceId: string, sampleText: string) => {
+    async (
+      voiceId: string,
+      sampleText: string,
+      colabUrlOverride?: string
+    ) => {
       if (!enabled) {
         return { ok: false };
       }
+      const testKey = `test:${voiceId}`;
+      if (playingMessageId === testKey || loadingMessageId === testKey) {
+        stopPlayback();
+        return { ok: true };
+      }
+
+      unlockAudioForMobile();
+
       const target = voicesRef.current.find((v) => v.id === voiceId);
       if (!target) {
         return { ok: false, error: "ไม่พบไฟล์เสียงตัวละครที่เลือก" };
       }
       return synthesizeAndPlay({
-        targetKey: `test:${voiceId}`,
+        targetKey: testKey,
         rawText: sampleText,
         voice: target,
-        skipCache: true,
+        colabUrlOverride,
       });
     },
-    [enabled, synthesizeAndPlay]
+    [
+      enabled,
+      loadingMessageId,
+      playingMessageId,
+      stopPlayback,
+      synthesizeAndPlay,
+      unlockAudioForMobile,
+    ]
   );
 
   const previewReferenceClip = useCallback(
@@ -381,6 +525,7 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         stopPlayback();
         return;
       }
+      unlockAudioForMobile();
       const target = voicesRef.current.find((v) => v.id === voiceId);
       if (!target) return;
       try {
@@ -389,13 +534,15 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         for (let i = 0; i < bin.length; i++) {
           bytes[i] = bin.charCodeAt(i);
         }
-        const blob = new Blob([bytes], { type: target.mimeType || "audio/wav" });
+        const blob = new Blob([bytes], {
+          type: target.mimeType || "audio/wav",
+        });
         playAudioBlob(previewKey, blob);
       } catch {
         setVoiceError("ไม่สามารถเล่นไฟล์เสียงต้นแบบได้");
       }
     },
-    [enabled, playAudioBlob, playingMessageId, stopPlayback]
+    [enabled, playAudioBlob, playingMessageId, stopPlayback, unlockAudioForMobile]
   );
 
   const isVoiceConfigured =
@@ -408,6 +555,7 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
     isVoiceConfigured,
     loadingMessageId,
     playingMessageId,
+    pendingAudio: enabled ? pendingAudio : null,
     voiceError,
     clearVoiceError: () => setVoiceError(""),
     updateSettings,
@@ -418,6 +566,7 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
     playMessageVoice,
     testVoice,
     previewReferenceClip,
+    playPendingAudio,
     stopPlayback,
   };
 }

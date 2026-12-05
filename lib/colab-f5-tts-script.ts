@@ -2,16 +2,19 @@ export const COLAB_CELL_1_INSTALL = `# Cell 1: ติดตั้ง F5-TTS-THAI
 !pip install -q f5-tts-th fastapi uvicorn python-multipart soundfile
 !wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared
 !chmod +x /usr/local/bin/cloudflared
-print("ติดตั้งเรียบร้อย! หากมี error เรื่อง numpy ให้กด Runtime > Restart session แล้วไปรัน Cell 2 ได้เลย")`;
+print("ติดตั้งเรียบร้อย! แนะนำกด Runtime > Restart session 1 ครั้ง แล้วไปรัน Cell 2 ได้เลย")`;
 
 export const COLAB_CELL_2_SERVER = `# Cell 2: เปิดเซิร์ฟเวอร์พากย์เสียงภาษาไทย F5-TTS-THAI + แจกลิงก์นำกลับไปใส่เว็บ QuizCraft
 import io
 import os
 import re
+import socket
 import subprocess
 import tempfile
 import threading
 import time
+import traceback
+import urllib.request
 import numpy as np
 
 # ป้องกัน AttributeError: module 'numpy' has no attribute '_no_nep50_warning' บน Colab Python 3.13
@@ -23,10 +26,23 @@ if not hasattr(np, "_no_nep50_warning"):
     np._no_nep50_warning = _no_nep50_warning_shim
 
 import soundfile as sf
+import torch
+import torchaudio
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+
+# ป้องกัน torchaudio.load พังจาก torchcodec/ffmpeg บน Colab Python 3.13
+_orig_torchaudio_load = torchaudio.load
+def _safe_torchaudio_load(uri, *args, **kwargs):
+    try:
+        return _orig_torchaudio_load(uri, *args, **kwargs)
+    except Exception:
+        data, sr = sf.read(uri, dtype="float32", always_2d=True)
+        return torch.from_numpy(data.T.copy()), sr
+torchaudio.load = _safe_torchaudio_load
+
 from f5_tts_th.tts import TTS
 
 app = FastAPI(title="QuizCraft F5-TTS-THAI Colab Bridge")
@@ -123,6 +139,7 @@ async def synthesize_thai_tts(
 
         with _model_lock:
             for idx, chunk in enumerate(chunks):
+                print(f"[TTS] กำลังพากย์ท่อน {idx + 1}/{len(chunks)}: {chunk[:40]}...")
                 wav = tts.infer(
                     ref_audio=tmp_path,
                     ref_text=ref_text.strip(),
@@ -131,6 +148,10 @@ async def synthesize_thai_tts(
                     cfg=safe_cfg,
                     speed=safe_speed,
                 )
+                if isinstance(wav, tuple):
+                    wav = wav[0]
+                if hasattr(wav, "detach"):
+                    wav = wav.detach().cpu().numpy()
                 arr = np.asarray(wav, dtype=np.float32).flatten()
                 if arr.size > 0:
                     pieces.append(arr)
@@ -143,19 +164,45 @@ async def synthesize_thai_tts(
         full_wav = np.concatenate(pieces)
         out_buf = io.BytesIO()
         sf.write(out_buf, full_wav, 24000, format="WAV")
+        print(f"[TTS] สำเร็จ ({len(full_wav) / 24000:.2f} วินาที)")
         return Response(content=out_buf.getvalue(), media_type="audio/wav")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"F5-TTS infer error: {exc}")
     finally:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
 
+def find_free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+api_port = find_free_port()
+
 def run_api():
-    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=api_port, log_level="info")
 
 threading.Thread(target=run_api, daemon=True).start()
-time.sleep(2)
+
+# รอให้ FastAPI พร้อมก่อนค่อยเปิด Cloudflare Tunnel
+api_ready = False
+for _ in range(30):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{api_port}/health", timeout=1) as resp:
+            if resp.status == 200:
+                api_ready = True
+                break
+    except Exception:
+        time.sleep(0.5)
+
+if not api_ready:
+    raise RuntimeError(f"เซิร์ฟเวอร์ FastAPI บนพอร์ต {api_port} ไม่ตอบสนอง")
 
 tunnel_proc = subprocess.Popen(
-    ["cloudflared", "tunnel", "--url", "http://127.0.0.1:8000", "--no-autoupdate"],
+    ["cloudflared", "tunnel", "--url", f"http://127.0.0.1:{api_port}", "--no-autoupdate"],
     stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT,
     text=True,
@@ -163,15 +210,25 @@ tunnel_proc = subprocess.Popen(
 )
 
 printed_url = False
-print("กำลังเปิดลิงก์เชื่อมต่อ Cloudflare Tunnel...")
+recent_logs = []
+print(f"กำลังเปิดลิงก์เชื่อมต่อ Cloudflare Tunnel (พอร์ต {api_port})...")
 for line in tunnel_proc.stdout:
+    clean_line = line.strip()
+    if clean_line:
+        recent_logs.append(clean_line)
+        recent_logs = recent_logs[-12:]
     m = re.search(r"https://[a-zA-Z0-9-]+\\.trycloudflare\\.com", line)
     if m and not printed_url:
         printed_url = True
         url = m.group(0)
+        time.sleep(2.5)
         print("\\n" + "=" * 60)
         print("พร้อมใช้งานแล้ว! คัดลอก URL ด้านล่างไปวางในเว็บ QuizCraft:")
         print(url)
         print("=" * 60 + "\\n")
         print("(เปิดหน้านี้ทิ้งไว้ห้ามกดหยุดระหว่างใช้งานพากย์เสียง)")
+
+if not printed_url:
+    print("ไม่สามารถเปิดลิงก์ Cloudflare Tunnel ได้ Log ล่าสุด:")
+    print("\\n".join(recent_logs))
 `;
