@@ -5,6 +5,7 @@ import {
   SavedCharacterVoice,
   VoiceDubbingSettings,
   VoiceBackendProvider,
+  GeminiVoiceName,
   DEFAULT_VOICE_SETTINGS,
   DEFAULT_HF_SPACE_URL,
   loadVoiceSettings,
@@ -15,7 +16,9 @@ import {
   convertAudioFileToWavBase64,
   resolveVoiceForPersona,
   prepareThaiSpeechText,
+  splitThaiSpeechChunks,
 } from "@/lib/voice-storage";
+import { getCustomApiHeaders } from "@/lib/custom-key";
 import { auth } from "@/lib/firebase";
 
 const SILENT_WAV_DATA_URI =
@@ -26,7 +29,13 @@ export interface PendingVoiceAudio {
   url: string;
 }
 
-export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) {
+export function useVoiceDubbing({
+  enabled = true,
+  customApiKey = null,
+}: {
+  enabled?: boolean;
+  customApiKey?: string | null;
+} = {}) {
   const [settings, setSettings] = useState<VoiceDubbingSettings>(() =>
     enabled ? loadVoiceSettings() : DEFAULT_VOICE_SETTINGS
   );
@@ -43,9 +52,11 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
   const currentUrlRef = useRef<string | null>(null);
   const pendingUrlRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const wavCacheRef = useRef<Map<string, Blob>>(new Map());
+  const playbackSessionRef = useRef<number>(0);
+  const wavCacheRef = useRef<Map<string, Blob[]>>(new Map());
   const settingsRef = useRef<VoiceDubbingSettings>(settings);
   const voicesRef = useRef<SavedCharacterVoice[]>(voices);
+  const customApiKeyRef = useRef<string | null>(customApiKey);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -54,6 +65,10 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
   useEffect(() => {
     voicesRef.current = voices;
   }, [voices]);
+
+  useEffect(() => {
+    customApiKeyRef.current = customApiKey;
+  }, [customApiKey]);
 
   useEffect(() => {
     if (!enabled) {
@@ -84,6 +99,7 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
   }, []);
 
   const stopPlayback = useCallback(() => {
+    playbackSessionRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
     if (audioRef.current) {
@@ -109,7 +125,7 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
   }, [stopPlayback]);
 
   // Unlock persistent HTMLAudioElement synchronously inside user tap so mobile
-  // browsers allow playback even after a 5-25s Colab synthesis request.
+  // browsers allow playback after async network synthesis completes.
   const unlockAudioForMobile = useCallback(() => {
     if (typeof window === "undefined") return;
     try {
@@ -146,8 +162,12 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         | ((prev: VoiceDubbingSettings) => VoiceDubbingSettings)
     ) => {
       setSettings((prev) => {
-        const next =
+        const rawNext =
           typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
+        const next: VoiceDubbingSettings = {
+          ...rawNext,
+          settingsVersion: 2,
+        };
         saveVoiceSettings(next);
         settingsRef.current = next;
         return next;
@@ -188,7 +208,9 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       if (!target) return;
       const updated: SavedCharacterVoice = {
         ...target,
-        ...(patch.name !== undefined ? { name: patch.name.trim() || target.name } : {}),
+        ...(patch.name !== undefined
+          ? { name: patch.name.trim() || target.name }
+          : {}),
         ...(patch.refText !== undefined ? { refText: patch.refText.trim() } : {}),
       };
       await upsertSavedVoice(updated);
@@ -240,9 +262,33 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
     [updateSettings]
   );
 
-  const playAudioBlob = useCallback(
-    (keyId: string, blob: Blob) => {
-      stopPlayback();
+  const assignGeminiVoiceToPersona = useCallback(
+    (personaId: string, geminiVoice: GeminiVoiceName | "") => {
+      const key = personaId || "default";
+      updateSettings((prev) => {
+        const nextMap = { ...prev.personaGeminiVoiceMap };
+        if (!geminiVoice) {
+          delete nextMap[key];
+        } else {
+          nextMap[key] = geminiVoice;
+        }
+        return {
+          ...prev,
+          personaGeminiVoiceMap: nextMap,
+        };
+      });
+    },
+    [updateSettings]
+  );
+
+  const playSingleBlob = useCallback(
+    (keyId: string, blob: Blob, sessionId: number, onDone?: () => void) => {
+      if (sessionId !== playbackSessionRef.current) return;
+      if (currentUrlRef.current) {
+        URL.revokeObjectURL(currentUrlRef.current);
+        currentUrlRef.current = null;
+      }
+
       const url = URL.createObjectURL(blob);
       currentUrlRef.current = url;
 
@@ -259,7 +305,12 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
           URL.revokeObjectURL(url);
           currentUrlRef.current = null;
         }
-        setPlayingMessageId(null);
+        if (sessionId !== playbackSessionRef.current) return;
+        if (onDone) {
+          onDone();
+        } else {
+          setPlayingMessageId(null);
+        }
       };
 
       audio.onerror = () => {
@@ -268,7 +319,6 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       };
 
       audio.play().catch(() => {
-        // Keep a separate ObjectURL ready for immediate tap-to-play fallback
         const fallbackUrl = URL.createObjectURL(blob);
         if (pendingUrlRef.current) {
           URL.revokeObjectURL(pendingUrlRef.current);
@@ -281,7 +331,7 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         setPlayingMessageId(null);
         setPendingAudio({ keyId, url: fallbackUrl });
         setVoiceError(
-          "สร้างเสียงพากย์เสร็จแล้ว กดปุ่มเล่นเสียงด้านล่างเพื่อฟัง (เบราว์เซอร์มือถือบล็อกเล่นอัตโนมัติ)"
+          "สร้างเสียงพากย์เสร็จแล้ว กดปุ่มเล่นเสียงด้านล่างเพื่อฟัง (เบราว์เซอร์บล็อกเล่นอัตโนมัติ)"
         );
       });
     },
@@ -314,14 +364,58 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
     });
   }, [clearPendingAudio, pendingAudio]);
 
+  const playChunkSequence = useCallback(
+    (
+      keyId: string,
+      sessionId: number,
+      totalChunks: number,
+      getChunkBlob: (index: number) => Promise<Blob>
+    ) => {
+      const stepPlay = async (index: number) => {
+        if (sessionId !== playbackSessionRef.current) return;
+        try {
+          const blob = await getChunkBlob(index);
+          if (sessionId !== playbackSessionRef.current) return;
+          setLoadingMessageId(null);
+          playSingleBlob(keyId, blob, sessionId, () => {
+            if (index + 1 < totalChunks) {
+              setLoadingMessageId(keyId);
+              void stepPlay(index + 1);
+            } else {
+              setLoadingMessageId(null);
+              setPlayingMessageId(null);
+            }
+          });
+        } catch (err: unknown) {
+          if (sessionId !== playbackSessionRef.current) return;
+          if (err instanceof Error && err.name === "AbortError") return;
+          const msg =
+            err instanceof Error
+              ? err.message
+              : "เกิดข้อผิดพลาดระหว่างสร้างเสียงพากย์";
+          setVoiceError(msg);
+          setLoadingMessageId(null);
+          setPlayingMessageId(null);
+        }
+      };
+
+      void stepPlay(0);
+    },
+    [playSingleBlob]
+  );
+
   const synthesizeAndPlay = useCallback(
     async (options: {
       targetKey: string;
       rawText: string;
-      voice: SavedCharacterVoice;
+      personaId?: string;
+      personaStyleHint?: string;
+      voice?: SavedCharacterVoice | null;
       providerOverride?: VoiceBackendProvider;
       colabUrlOverride?: string;
       hfSpaceUrlOverride?: string;
+      geminiVoiceOverride?: GeminiVoiceName;
+      geminiStyleOverride?: string;
       skipCache?: boolean;
     }): Promise<{
       ok: boolean;
@@ -334,7 +428,7 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
 
       const currentSettings = settingsRef.current;
       const provider: VoiceBackendProvider =
-        options.providerOverride ?? currentSettings.provider ?? "huggingface";
+        options.providerOverride ?? currentSettings.provider ?? "gemini";
       const colabUrl = (options.colabUrlOverride ?? currentSettings.colabUrl)
         .trim()
         .replace(/\/+$/, "");
@@ -345,6 +439,12 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
 
       if (provider === "colab" && !colabUrl) {
         const msg = "กรุณาใส่ลิงก์ Google Colab ก่อนกดสร้างเสียงพากย์";
+        setVoiceError(msg);
+        return { ok: false, error: msg, reason: "missing_config" };
+      }
+
+      if (provider !== "gemini" && !options.voice) {
+        const msg = "กรุณาอัปโหลดไฟล์เสียงตัวละครในเมนูเสียงพากย์ AI ก่อนใช้งาน";
         setVoiceError(msg);
         return { ok: false, error: msg, reason: "missing_config" };
       }
@@ -363,44 +463,100 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         return { ok: false, error: msg };
       }
 
+      const personaKey =
+        options.personaId && options.personaId.trim()
+          ? options.personaId.trim()
+          : "default";
+      const resolvedGeminiVoice: GeminiVoiceName =
+        options.geminiVoiceOverride ??
+        currentSettings.personaGeminiVoiceMap[personaKey] ??
+        currentSettings.geminiVoice ??
+        "Kore";
+      const resolvedGeminiStyle = (
+        options.geminiStyleOverride ??
+        (currentSettings.geminiStyle || options.personaStyleHint || "")
+      ).trim();
+
       const cacheKey = [
         provider,
-        provider === "colab" ? colabUrl : hfSpaceUrl,
-        options.targetKey,
-        options.voice.id,
-        options.voice.refText,
-        currentSettings.modelVersion,
+        provider === "gemini"
+          ? `${resolvedGeminiVoice}:${resolvedGeminiStyle}`
+          : provider === "colab"
+            ? `${colabUrl}:${options.voice?.id}:${options.voice?.refText}:${currentSettings.modelVersion}:${currentSettings.step}:${currentSettings.cfg}`
+            : `${hfSpaceUrl}:${options.voice?.id}:${options.voice?.refText}`,
         currentSettings.speed,
-        currentSettings.step,
-        currentSettings.cfg,
         cleanThai,
       ].join("|");
 
       if (!options.skipCache) {
-        const cached = wavCacheRef.current.get(cacheKey);
-        if (cached) {
-          playAudioBlob(options.targetKey, cached);
+        const cachedBlobs = wavCacheRef.current.get(cacheKey);
+        if (cachedBlobs && cachedBlobs.length > 0) {
+          stopPlayback();
+          const sessionId = playbackSessionRef.current;
+          playChunkSequence(
+            options.targetKey,
+            sessionId,
+            cachedBlobs.length,
+            async (idx) => cachedBlobs[idx]
+          );
           return { ok: true };
         }
       }
 
+      const chunks = splitThaiSpeechChunks(
+        cleanThai,
+        provider === "gemini" ? 180 : provider === "huggingface" ? 80 : 120,
+        provider === "gemini" ? 300 : provider === "huggingface" ? 110 : 180
+      );
+
+      if (chunks.length === 0) {
+        return { ok: false, reason: "no_thai" };
+      }
+
       stopPlayback();
+      const sessionId = playbackSessionRef.current;
       setVoiceError("");
       setLoadingMessageId(options.targetKey);
 
       const controller = new AbortController();
       abortRef.current = controller;
 
-      try {
+      const fetchChunkBlob = async (chunkText: string): Promise<Blob> => {
+        if (provider === "gemini") {
+          const res = await fetch("/api/tts-gemini", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${idToken}`,
+              ...getCustomApiHeaders(customApiKeyRef.current),
+            },
+            body: JSON.stringify({
+              text: chunkText,
+              voiceName: resolvedGeminiVoice,
+              voiceStyle: resolvedGeminiStyle || undefined,
+              customApiKey: customApiKeyRef.current || undefined,
+            }),
+            signal: controller.signal,
+          });
+          if (!res.ok) {
+            const errJson = await res.json().catch(() => null);
+            throw new Error(
+              errJson?.error || `สร้างเสียง Gemini ไม่สำเร็จ (${res.status})`
+            );
+          }
+          return res.blob();
+        }
+
+        const targetVoice = options.voice!;
         const endpoint =
           provider === "colab" ? "/api/tts-colab" : "/api/tts-hf";
         const payload =
           provider === "colab"
             ? {
                 colabUrl,
-                text: cleanThai,
-                refAudioBase64: options.voice.audioBase64,
-                refText: options.voice.refText,
+                text: chunkText,
+                refAudioBase64: targetVoice.audioBase64,
+                refText: targetVoice.refText,
                 model: currentSettings.modelVersion,
                 speed: currentSettings.speed,
                 step: currentSettings.step,
@@ -408,9 +564,9 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
               }
             : {
                 hfSpaceUrl,
-                text: cleanThai,
-                refAudioBase64: options.voice.audioBase64,
-                refText: options.voice.refText,
+                text: chunkText,
+                refAudioBase64: targetVoice.audioBase64,
+                refText: targetVoice.refText,
                 speed: currentSettings.speed,
               };
 
@@ -430,19 +586,65 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
             errJson?.error || `สร้างเสียงพากย์ไม่สำเร็จ (${res.status})`
           );
         }
+        return res.blob();
+      };
 
-        const wavBlob = await res.blob();
-        if (controller.signal.aborted) {
+      try {
+        // Start fetching chunk 0 first so audio begins as quickly as possible
+        const chunkPromises: Promise<Blob>[] = [];
+        const resolvedBlobs: Blob[] = [];
+
+        const firstBlob = await fetchChunkBlob(chunks[0]);
+        if (controller.signal.aborted || sessionId !== playbackSessionRef.current) {
           return { ok: false };
         }
+        resolvedBlobs[0] = firstBlob;
+        chunkPromises[0] = Promise.resolve(firstBlob);
 
-        if (wavCacheRef.current.size > 20) {
-          const firstKey = wavCacheRef.current.keys().next().value;
-          if (firstKey) wavCacheRef.current.delete(firstKey);
+        // Prefetch remaining chunks sequentially in background while chunk 0 plays
+        let chain: Promise<void> = Promise.resolve();
+        for (let i = 1; i < chunks.length; i++) {
+          const idx = i;
+          const p = chain.then(async () => {
+            if (
+              controller.signal.aborted ||
+              sessionId !== playbackSessionRef.current
+            ) {
+              throw new DOMException("Aborted", "AbortError");
+            }
+            const b = await fetchChunkBlob(chunks[idx]);
+            resolvedBlobs[idx] = b;
+            return b;
+          });
+          chunkPromises[idx] = p;
+          chain = p.then(
+            () => undefined,
+            () => undefined
+          );
         }
-        wavCacheRef.current.set(cacheKey, wavBlob);
-        setLoadingMessageId(null);
-        playAudioBlob(options.targetKey, wavBlob);
+
+        // Save full sequence to cache once all chunks resolve
+        void Promise.all(chunkPromises)
+          .then((all) => {
+            if (
+              !controller.signal.aborted &&
+              sessionId === playbackSessionRef.current
+            ) {
+              if (wavCacheRef.current.size > 20) {
+                const firstKey = wavCacheRef.current.keys().next().value;
+                if (firstKey) wavCacheRef.current.delete(firstKey);
+              }
+              wavCacheRef.current.set(cacheKey, all);
+            }
+          })
+          .catch(() => {});
+
+        playChunkSequence(
+          options.targetKey,
+          sessionId,
+          chunks.length,
+          (idx) => chunkPromises[idx]
+        );
         return { ok: true };
       } catch (err: any) {
         if (err?.name === "AbortError") {
@@ -450,22 +652,25 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         }
         const msg =
           err?.message ||
-          (provider === "colab"
-            ? "ไม่สามารถสร้างเสียงพากย์จาก Google Colab ได้"
-            : "ไม่สามารถสร้างเสียงพากย์จาก Hugging Face Space ได้");
+          (provider === "gemini"
+            ? "ไม่สามารถสร้างเสียง Gemini ได้"
+            : provider === "colab"
+              ? "ไม่สามารถสร้างเสียงพากย์จาก Google Colab ได้"
+              : "ไม่สามารถสร้างเสียงพากย์จาก Hugging Face Space ได้");
         setVoiceError(msg);
         setLoadingMessageId(null);
         return { ok: false, error: msg };
       }
     },
-    [enabled, playAudioBlob, stopPlayback]
+    [enabled, playChunkSequence, stopPlayback]
   );
 
   const playMessageVoice = useCallback(
     async (
       messageId: string,
       rawText: string,
-      personaId?: string
+      personaId?: string,
+      personaStyleHint?: string
     ): Promise<{
       ok: boolean;
       error?: string;
@@ -481,12 +686,17 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
 
       unlockAudioForMobile();
 
-      const resolved = resolveVoiceForPersona(
-        voicesRef.current,
-        settingsRef.current,
-        personaId
-      );
-      if (!resolved) {
+      const provider = settingsRef.current.provider ?? "gemini";
+      const resolved =
+        provider === "gemini"
+          ? null
+          : resolveVoiceForPersona(
+              voicesRef.current,
+              settingsRef.current,
+              personaId
+            );
+
+      if (provider !== "gemini" && !resolved) {
         const msg = "กรุณาอัปโหลดไฟล์เสียงตัวละครในเมนูเสียงพากย์ AI ก่อนใช้งาน";
         setVoiceError(msg);
         return { ok: false, error: msg, reason: "missing_config" };
@@ -495,6 +705,8 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       return synthesizeAndPlay({
         targetKey: messageId,
         rawText,
+        personaId,
+        personaStyleHint,
         voice: resolved,
       });
     },
@@ -516,6 +728,8 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         provider?: VoiceBackendProvider;
         colabUrl?: string;
         hfSpaceUrl?: string;
+        geminiVoice?: GeminiVoiceName;
+        geminiStyle?: string;
       }
     ) => {
       if (!enabled) {
@@ -528,6 +742,19 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
       }
 
       unlockAudioForMobile();
+
+      const activeProvider =
+        overrides?.provider ?? settingsRef.current.provider ?? "gemini";
+      if (activeProvider === "gemini") {
+        return synthesizeAndPlay({
+          targetKey: testKey,
+          rawText: sampleText,
+          providerOverride: "gemini",
+          geminiVoiceOverride: overrides?.geminiVoice,
+          geminiStyleOverride: overrides?.geminiStyle,
+          skipCache: true,
+        });
+      }
 
       const target = voicesRef.current.find((v) => v.id === voiceId);
       if (!target) {
@@ -572,18 +799,22 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
         const blob = new Blob([bytes], {
           type: target.mimeType || "audio/wav",
         });
-        playAudioBlob(previewKey, blob);
+        stopPlayback();
+        const sessionId = playbackSessionRef.current;
+        playSingleBlob(previewKey, blob, sessionId);
       } catch {
         setVoiceError("ไม่สามารถเล่นไฟล์เสียงต้นแบบได้");
       }
     },
-    [enabled, playAudioBlob, playingMessageId, stopPlayback, unlockAudioForMobile]
+    [enabled, playSingleBlob, playingMessageId, stopPlayback, unlockAudioForMobile]
   );
 
   const isVoiceConfigured =
     enabled &&
-    voices.length > 0 &&
-    (settings.provider === "huggingface" || Boolean(settings.colabUrl.trim()));
+    (settings.provider === "gemini" ||
+      (voices.length > 0 &&
+        (settings.provider === "huggingface" ||
+          Boolean(settings.colabUrl.trim()))));
 
   return {
     settings: enabled ? (settings ?? DEFAULT_VOICE_SETTINGS) : DEFAULT_VOICE_SETTINGS,
@@ -600,6 +831,7 @@ export function useVoiceDubbing({ enabled = true }: { enabled?: boolean } = {}) 
     updateVoiceMeta,
     removeVoice,
     assignVoiceToPersona,
+    assignGeminiVoiceToPersona,
     playMessageVoice,
     testVoice,
     previewReferenceClip,

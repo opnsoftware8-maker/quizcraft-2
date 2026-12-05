@@ -143,7 +143,10 @@ function ChatWorkspace({ userId }: { userId: string }) {
   const [isFeedbackOpen, setIsFeedbackOpen] = useState<boolean>(false);
   const [isVoiceSettingsOpen, setIsVoiceSettingsOpen] = useState<boolean>(false);
 
-  const voice = useVoiceDubbing({ enabled: canUseVoice });
+  const voice = useVoiceDubbing({
+    enabled: canUseVoice,
+    customApiKey: core.customApiKey,
+  });
   const prevStreamingRef = useRef<boolean>(false);
   const autoDubbedIdsRef = useRef<Set<string>>(new Set());
 
@@ -244,16 +247,26 @@ function ChatWorkspace({ userId }: { userId: string }) {
   const handlePlayMessageVoice = useCallback(
     async (msg: ChatMessage) => {
       if (!canUseVoice) return;
+      const targetPersonaId = msg.personaId || personaState.activePersonaId;
+      const targetPersona = personaState.personas.find(
+        (p) => p.id === targetPersonaId
+      );
       const res = await voice.playMessageVoice(
         msg.id,
         msg.content,
-        msg.personaId || personaState.activePersonaId
+        targetPersonaId,
+        targetPersona?.description
       );
       if (!res.ok && res.reason === "missing_config") {
         setIsVoiceSettingsOpen(true);
       }
     },
-    [canUseVoice, personaState.activePersonaId, voice]
+    [
+      canUseVoice,
+      personaState.activePersonaId,
+      personaState.personas,
+      voice,
+    ]
   );
 
   const autoPlayThai = canUseVoice && voice.settings.autoPlayThai;
@@ -276,10 +289,16 @@ function ChatWorkspace({ userId }: { userId: string }) {
         .find((m) => m.role === "assistant" && m.status === "done" && m.content.trim());
       if (latestAi && !autoDubbedIdsRef.current.has(latestAi.id)) {
         autoDubbedIdsRef.current.add(latestAi.id);
+        const targetPersonaId =
+          latestAi.personaId || personaState.activePersonaId;
+        const targetPersona = personaState.personas.find(
+          (p) => p.id === targetPersonaId
+        );
         void playMessageVoiceFn(
           latestAi.id,
           latestAi.content,
-          latestAi.personaId || personaState.activePersonaId
+          targetPersonaId,
+          targetPersona?.description
         );
       }
     }
@@ -290,6 +309,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
     chat.messages,
     isVoiceConfigured,
     personaState.activePersonaId,
+    personaState.personas,
     playMessageVoiceFn,
   ]);
 
@@ -512,6 +532,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
           onUpdateVoiceMeta={voice.updateVoiceMeta}
           onDeleteVoice={voice.removeVoice}
           onAssignPersonaVoice={voice.assignVoiceToPersona}
+          onAssignPersonaGeminiVoice={voice.assignGeminiVoiceToPersona}
           onTestVoice={voice.testVoice}
           onPreviewReference={voice.previewReferenceClip}
           onPlayPendingAudio={voice.playPendingAudio}

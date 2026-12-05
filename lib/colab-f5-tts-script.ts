@@ -126,7 +126,7 @@ def synthesize_thai_tts(
     ref_text: str = Form(""),
     model: str = Form("v1"),
     speed: float = Form(0.95),
-    step: int = Form(20),
+    step: int = Form(16),
     cfg: float = Form(2.0),
     ref_audio: UploadFile = File(...),
 ):

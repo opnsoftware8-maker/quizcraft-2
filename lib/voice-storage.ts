@@ -1,7 +1,20 @@
 import { markdownToCleanPlainText } from "@/lib/plain-text";
 
 export type F5ModelVersion = "v1" | "v2";
-export type VoiceBackendProvider = "huggingface" | "colab";
+export type VoiceBackendProvider = "gemini" | "colab" | "huggingface";
+export type GeminiVoiceName = "Kore" | "Zephyr" | "Puck" | "Charon" | "Fenrir";
+
+export const GEMINI_VOICE_OPTIONS: ReadonlyArray<{
+  id: GeminiVoiceName;
+  label: string;
+  desc: string;
+}> = [
+  { id: "Kore", label: "Kore (หญิง · นุ่มนวล ชัดเจน)", desc: "โทนเสียงสุภาพ อ่อนโยน ฟังสบาย" },
+  { id: "Zephyr", label: "Zephyr (หญิง · สดใส เป็นกันเอง)", desc: "โทนเสียงร่าเริง กระฉับกระเฉง" },
+  { id: "Puck", label: "Puck (ชาย · เป็นกันเอง ขี้เล่น)", desc: "โทนเสียงสนุก เป็นธรรมชาติ" },
+  { id: "Charon", label: "Charon (ชาย · สุขุม น่าเชื่อถือ)", desc: "โทนเสียงนิ่ง ชัดถ้อยชัดคำ" },
+  { id: "Fenrir", label: "Fenrir (ชาย · ทุ้ม มีพลัง)", desc: "โทนเสียงเข้ม หนักแน่น" },
+];
 
 export const DEFAULT_HF_SPACE_URL =
   "https://paomailbox-voiceclone-th-api.hf.space";
@@ -18,7 +31,11 @@ export interface SavedCharacterVoice {
 }
 
 export interface VoiceDubbingSettings {
+  settingsVersion: number;
   provider: VoiceBackendProvider;
+  geminiVoice: GeminiVoiceName;
+  geminiStyle: string;
+  personaGeminiVoiceMap: Record<string, GeminiVoiceName>;
   hfSpaceUrl: string;
   colabUrl: string;
   autoPlayThai: boolean;
@@ -31,17 +48,29 @@ export interface VoiceDubbingSettings {
 }
 
 export const DEFAULT_VOICE_SETTINGS: VoiceDubbingSettings = {
-  provider: "huggingface",
+  settingsVersion: 2,
+  provider: "gemini",
+  geminiVoice: "Kore",
+  geminiStyle: "",
+  personaGeminiVoiceMap: {},
   hfSpaceUrl: DEFAULT_HF_SPACE_URL,
   colabUrl: "",
   autoPlayThai: false,
   modelVersion: "v1",
   speed: 0.95,
-  step: 20,
+  step: 16,
   cfg: 2.0,
   activeVoiceId: "",
   personaVoiceMap: {},
 };
+
+const VALID_GEMINI_VOICES = new Set<GeminiVoiceName>([
+  "Kore",
+  "Zephyr",
+  "Puck",
+  "Charon",
+  "Fenrir",
+]);
 
 const SETTINGS_STORAGE_KEY = "quizcraft_voice_settings_v1";
 const DB_NAME = "quizcraft_voice_db";
@@ -58,8 +87,46 @@ export function loadVoiceSettings(): VoiceDubbingSettings {
     const parsed = JSON.parse(raw) as Partial<VoiceDubbingSettings>;
     const rawHf =
       typeof parsed.hfSpaceUrl === "string" ? parsed.hfSpaceUrl.trim() : "";
+
+    let provider: VoiceBackendProvider = "gemini";
+    if (parsed.settingsVersion === 2) {
+      if (parsed.provider === "colab" || parsed.provider === "huggingface") {
+        provider = parsed.provider;
+      } else {
+        provider = "gemini";
+      }
+    } else if (parsed.provider === "colab" && parsed.colabUrl?.trim()) {
+      provider = "colab";
+    } else {
+      // Automatically migrate slow v1 huggingface default to fast Gemini AI voice
+      provider = "gemini";
+    }
+
+    const geminiVoice: GeminiVoiceName =
+      typeof parsed.geminiVoice === "string" &&
+      VALID_GEMINI_VOICES.has(parsed.geminiVoice as GeminiVoiceName)
+        ? (parsed.geminiVoice as GeminiVoiceName)
+        : "Kore";
+
+    const rawPersonaGeminiMap =
+      parsed.personaGeminiVoiceMap &&
+      typeof parsed.personaGeminiVoiceMap === "object"
+        ? parsed.personaGeminiVoiceMap
+        : {};
+    const personaGeminiVoiceMap: Record<string, GeminiVoiceName> = {};
+    for (const [k, v] of Object.entries(rawPersonaGeminiMap)) {
+      if (typeof v === "string" && VALID_GEMINI_VOICES.has(v as GeminiVoiceName)) {
+        personaGeminiVoiceMap[k] = v as GeminiVoiceName;
+      }
+    }
+
     return {
-      provider: parsed.provider === "colab" ? "colab" : "huggingface",
+      settingsVersion: 2,
+      provider,
+      geminiVoice,
+      geminiStyle:
+        typeof parsed.geminiStyle === "string" ? parsed.geminiStyle.trim() : "",
+      personaGeminiVoiceMap,
       hfSpaceUrl: rawHf || DEFAULT_HF_SPACE_URL,
       colabUrl: typeof parsed.colabUrl === "string" ? parsed.colabUrl.trim() : "",
       autoPlayThai: Boolean(parsed.autoPlayThai),
@@ -71,7 +138,7 @@ export function loadVoiceSettings(): VoiceDubbingSettings {
       step:
         typeof parsed.step === "number" && Number.isFinite(parsed.step)
           ? Math.max(12, Math.min(40, Math.round(parsed.step)))
-          : 20,
+          : 16,
       cfg:
         typeof parsed.cfg === "number" && Number.isFinite(parsed.cfg)
           ? Math.max(1.0, Math.min(4.0, parsed.cfg))
@@ -329,4 +396,59 @@ export function prepareThaiSpeechText(raw: string): string {
   }
 
   return plain;
+}
+
+/**
+ * Splits prepared Thai speech text into progressive chunks so the first
+ * sentence begins playing rapidly while subsequent chunks prefetch.
+ */
+export function splitThaiSpeechChunks(
+  cleanThai: string,
+  firstMaxLen = 140,
+  nextMaxLen = 240
+): string[] {
+  const normalized = cleanThai.replace(/\s+/g, " ").trim();
+  if (!normalized) return [];
+
+  const rawSegments = normalized
+    .split(/(?<=[!?।\n])\s+|(?:\s{2,})/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  for (const seg of rawSegments) {
+    const limit = chunks.length === 0 ? firstMaxLen : nextMaxLen;
+    if (seg.length <= limit) {
+      chunks.push(seg);
+      continue;
+    }
+
+    const words = seg.split(" ");
+    let buf = "";
+    for (const word of words) {
+      const curLimit = chunks.length === 0 ? firstMaxLen : nextMaxLen;
+      const candidate = buf ? `${buf} ${word}` : word;
+      if (candidate.length <= curLimit) {
+        buf = candidate;
+      } else {
+        if (buf) {
+          chunks.push(buf);
+          buf = "";
+        }
+        const newLimit = chunks.length === 0 ? firstMaxLen : nextMaxLen;
+        if (word.length > newLimit) {
+          for (let i = 0; i < word.length; i += newLimit) {
+            chunks.push(word.slice(i, i + newLimit));
+          }
+        } else {
+          buf = word;
+        }
+      }
+    }
+    if (buf) {
+      chunks.push(buf);
+    }
+  }
+
+  return chunks;
 }

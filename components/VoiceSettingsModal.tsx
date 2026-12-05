@@ -17,6 +17,7 @@ import {
   Sparkles,
   Cloud,
   RotateCcw,
+  Zap,
 } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
 import { auth } from "@/lib/firebase";
@@ -25,6 +26,8 @@ import {
   SavedCharacterVoice,
   VoiceDubbingSettings,
   VoiceBackendProvider,
+  GeminiVoiceName,
+  GEMINI_VOICE_OPTIONS,
   F5ModelVersion,
   DEFAULT_HF_SPACE_URL,
 } from "@/lib/voice-storage";
@@ -66,6 +69,10 @@ interface VoiceSettingsModalProps {
   ) => Promise<void>;
   onDeleteVoice: (voiceId: string) => Promise<void>;
   onAssignPersonaVoice: (personaId: string, voiceId: string) => void;
+  onAssignPersonaGeminiVoice: (
+    personaId: string,
+    voiceName: GeminiVoiceName | ""
+  ) => void;
   onTestVoice: (
     voiceId: string,
     sampleText: string,
@@ -73,6 +80,8 @@ interface VoiceSettingsModalProps {
       provider?: VoiceBackendProvider;
       colabUrl?: string;
       hfSpaceUrl?: string;
+      geminiVoice?: GeminiVoiceName;
+      geminiStyle?: string;
     }
   ) => Promise<{ ok: boolean; error?: string }>;
   onPreviewReference: (voiceId: string) => void;
@@ -96,6 +105,7 @@ export function VoiceSettingsModal({
   onUpdateVoiceMeta,
   onDeleteVoice,
   onAssignPersonaVoice,
+  onAssignPersonaGeminiVoice,
   onTestVoice,
   onPreviewReference,
   onPlayPendingAudio,
@@ -338,13 +348,13 @@ export function VoiceSettingsModal({
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-[#1F1E1D] truncate">
                 {language === "en"
-                  ? "Thai Character Voice Dubbing (F5-TTS-THAI)"
-                  : "เสียงพากย์ตัวละครภาษาไทย (F5-TTS-THAI)"}
+                  ? "Thai AI Voice Dubbing"
+                  : "เสียงพากย์ภาษาไทย AI"}
               </h2>
               <p className="text-xs text-[#6B6A65] truncate">
                 {language === "en"
-                  ? "Free Thai voice cloning via Hugging Face Space or Google Colab"
-                  : "ใช้ Hugging Face Space ฟรีบนมือถือได้เลย หรือสลับไปใช้ Google Colab"}
+                  ? "Fast Gemini AI voice (~1-3s) or custom character voice cloning (Colab / Hugging Face)"
+                  : "เสียง AI ด่วน (~1-3 วินาที) หรือโคลนเสียงตัวละครที่อัปโหลด (Colab / Hugging Face)"}
               </p>
             </div>
           </div>
@@ -370,7 +380,7 @@ export function VoiceSettingsModal({
             }`}
           >
             <Volume2 className="w-3.5 h-3.5" />
-            <span>ตั้งค่า & เก็บเสียงตัวละคร ({voices.length})</span>
+            <span>ตั้งค่าเสียงพากย์ ({voices.length})</span>
           </button>
           <button
             type="button"
@@ -407,7 +417,7 @@ export function VoiceSettingsModal({
               <section className="rounded-2xl border border-[#E5E3DC] bg-white p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Cloud className="w-4 h-4 text-[#1F1E1D]" />
+                    <Zap className="w-4 h-4 text-[#1F1E1D]" />
                     <h3 className="text-sm font-semibold text-[#1F1E1D]">
                       1. เลือกเซิร์ฟเวอร์พากย์เสียง
                     </h3>
@@ -424,32 +434,32 @@ export function VoiceSettingsModal({
                 </div>
 
                 {/* Provider Switcher */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setConnStatus({ type: "idle", message: "" });
-                      onUpdateSettings({ provider: "huggingface" });
+                      onUpdateSettings({ provider: "gemini" });
                     }}
                     className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                      settings.provider === "huggingface"
+                      settings.provider === "gemini"
                         ? "border-[#1F1E1D] bg-[#FAF9F5]"
                         : "border-[#E5E3DC] bg-white hover:bg-[#FAF9F5]/70"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#1F1E1D] inline-flex items-center gap-1.5">
-                        <Cloud className="w-3.5 h-3.5" />
-                        Hugging Face Space (ฟรี)
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-semibold text-[#1F1E1D] inline-flex items-center gap-1">
+                        <Zap className="w-3.5 h-3.5 shrink-0" />
+                        Gemini เสียงด่วน
                       </span>
-                      {settings.provider === "huggingface" && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#1F1E1D] text-white text-[10px] font-medium">
-                          แนะนำบนมือถือ
+                      {settings.provider === "gemini" && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#1F1E1D] text-white text-[10px] font-medium shrink-0">
+                          เร็วสุด
                         </span>
                       )}
                     </div>
                     <p className="text-[11px] text-[#6B6A65] mt-1 leading-snug">
-                      ไม่ต้องเปิด Colab ค้างไว้ พากย์ผ่านคลาวด์ได้ทันทีจากมือถือ (รอบละ ~10-15 วินาที)
+                      ~1–3 วินาทีบนมือถือ ไม่ต้องเปิด Colab พูดไทยชัด ปรับโทนตามบุคลิกได้
                     </p>
                   </button>
 
@@ -465,24 +475,140 @@ export function VoiceSettingsModal({
                         : "border-[#E5E3DC] bg-white hover:bg-[#FAF9F5]/70"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#1F1E1D] inline-flex items-center gap-1.5">
-                        <Terminal className="w-3.5 h-3.5" />
-                        Google Colab (ส่วนตัว)
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-semibold text-[#1F1E1D] inline-flex items-center gap-1">
+                        <Terminal className="w-3.5 h-3.5 shrink-0" />
+                        Colab T4 GPU
                       </span>
                       {settings.provider === "colab" && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#1F1E1D] text-white text-[10px] font-medium">
+                        <span className="px-1.5 py-0.5 rounded bg-[#1F1E1D] text-white text-[10px] font-medium shrink-0">
                           เลือกอยู่
                         </span>
                       )}
                     </div>
                     <p className="text-[11px] text-[#6B6A65] mt-1 leading-snug">
-                      ต้องเปิดหน้า Colab ทิ้งไว้ (เหมาะกับคอมพิวเตอร์หรือใช้ T4 GPU)
+                      ~3–6 วิ โคลนเสียงตัวละครที่อัปโหลดได้จริง (ต้องเปิด Colab บนคอม)
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConnStatus({ type: "idle", message: "" });
+                      onUpdateSettings({ provider: "huggingface" });
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      settings.provider === "huggingface"
+                        ? "border-[#1F1E1D] bg-[#FAF9F5]"
+                        : "border-[#E5E3DC] bg-white hover:bg-[#FAF9F5]/70"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-semibold text-[#1F1E1D] inline-flex items-center gap-1">
+                        <Cloud className="w-3.5 h-3.5 shrink-0" />
+                        HF Space (CPU)
+                      </span>
+                      {settings.provider === "huggingface" && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#1F1E1D] text-white text-[10px] font-medium shrink-0">
+                          เลือกอยู่
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#8E2A23] mt-1 leading-snug">
+                      รอนานมาก (1–3 นาที/ประโยค) เพราะเซิร์ฟเวอร์ฟรี HF ไม่มี GPU
                     </p>
                   </button>
                 </div>
 
-                {settings.provider === "huggingface" ? (
+                {settings.provider === "gemini" ? (
+                  <div className="space-y-3 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-[#1F1E1D] mb-1">
+                          เสียงพากย์หลัก (Gemini Voice)
+                        </label>
+                        <select
+                          value={settings.geminiVoice}
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              geminiVoice: e.target.value as GeminiVoiceName,
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-xs text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D]"
+                        >
+                          {GEMINI_VOICE_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-[#1F1E1D] mb-1">
+                          สไตล์น้ำเสียงเพิ่มเติม (ไม่บังคับ)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={160}
+                          value={settings.geminiStyle}
+                          onChange={(e) =>
+                            onUpdateSettings({ geminiStyle: e.target.value })
+                          }
+                          placeholder="เว้นว่าง = ปรับตามบุคลิก AI อัตโนมัติ"
+                          className="w-full px-3 py-2 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-xs text-[#1F1E1D] placeholder:text-[#8C8A84] focus:outline-none focus:border-[#1F1E1D]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={sampleThaiText}
+                        onChange={(e) => setSampleThaiText(e.target.value)}
+                        placeholder="ประโยคภาษาไทยสำหรับกดทดสอบพากย์..."
+                        className="flex-1 px-3 py-2 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-xs text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const isTesting = loadingMessageId === "test:gemini";
+                          const isPlaying = playingMessageId === "test:gemini";
+                          if (isTesting || isPlaying) {
+                            onStopPlayback();
+                          } else {
+                            void onTestVoice(
+                              "gemini",
+                              sampleThaiText ||
+                                "สวัสดีครับ มีโจทย์หรือบทเรียนอะไรให้ช่วยอธิบายไหมครับ",
+                              {
+                                provider: "gemini",
+                                geminiVoice: settings.geminiVoice,
+                                geminiStyle: settings.geminiStyle,
+                              }
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F1E1D] hover:bg-[#33322F] text-white text-xs font-medium transition-colors cursor-pointer shrink-0"
+                      >
+                        {loadingMessageId === "test:gemini" ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : playingMessageId === "test:gemini" ? (
+                          <Square className="w-3.5 h-3.5" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {loadingMessageId === "test:gemini"
+                            ? "กำลังสร้าง..."
+                            : playingMessageId === "test:gemini"
+                              ? "หยุด"
+                              : "ทดสอบเสียง Gemini"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                ) : settings.provider === "huggingface" ? (
                   <div className="space-y-2.5 pt-1">
                     <div className="flex flex-col sm:flex-row gap-2">
                       <div className="flex-1 relative flex items-center">
@@ -541,9 +667,9 @@ export function VoiceSettingsModal({
                         <span>เช็คสถานะเซิร์ฟเวอร์</span>
                       </button>
                     </div>
-                    <p className="text-[11px] text-[#6B6A65] leading-relaxed">
-                      พร้อมใช้ทันทีด้วย Space สาธารณะฟรี (F5-TTS-THAI) — แค่อัปโหลดเสียงตัวละครด้านล่างแล้วกดฟังได้เลย
-                      หาก Space ไม่ได้ถูกใช้งานนานอาจใช้เวลาตื่นตัว ~1-2 นาทีในครั้งแรกเท่านั้น
+                    <p className="text-[11px] text-[#8E2A23] leading-relaxed">
+                      หมายเหตุ: Space ฟรีของ Hugging Face ประมวลผลบน CPU เท่านั้น (ไม่มี GPU) จึงใช้เวลา 1–3 นาทีต่อประโยค
+                      หากต้องการความเร็ว ~1–3 วินาทีบนมือถือ แนะนำสลับเป็นโหมด &ldquo;Gemini เสียงด่วน&rdquo; ด้านบนครับ
                     </p>
                   </div>
                 ) : (
@@ -601,8 +727,28 @@ export function VoiceSettingsModal({
                     {connStatus.message}
                   </p>
                 )}
+
+                {settings.provider === "gemini" && pendingAudio?.keyId === "test:gemini" && (
+                  <div className="rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] p-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={onPlayPendingAudio}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1F1E1D] text-white text-xs font-medium cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>กดเล่นเสียงที่สร้างเสร็จแล้ว</span>
+                    </button>
+                    <audio
+                      controls
+                      src={pendingAudio.url}
+                      className="h-8 max-w-full flex-1 min-w-[180px]"
+                    />
+                  </div>
+                )}
               </section>
 
+              {settings.provider !== "gemini" && (
+                <>
               {/* 2. Upload & Store Character Voice */}
               <section className="rounded-2xl border border-[#E5E3DC] bg-white p-4 space-y-3">
                 <div className="flex items-center gap-2">
@@ -893,13 +1039,17 @@ export function VoiceSettingsModal({
                   </div>
                 )}
               </section>
+                </>
+              )}
 
-              {/* 4. Persona Voice Mapping & Playback Settings */}
+              {/* Persona Voice Mapping & Playback Settings */}
               <section className="rounded-2xl border border-[#E5E3DC] bg-white p-4 space-y-4">
                 <div className="flex items-center gap-2">
                   <User className="w-4 h-4 text-[#1F1E1D]" />
                   <h3 className="text-sm font-semibold text-[#1F1E1D]">
-                    4. ตั้งค่าการพากย์ & จับคู่เสียงกับบุคลิก AI
+                    {settings.provider === "gemini"
+                      ? "2. ตั้งค่าการพากย์ & จับคู่เสียงกับบุคลิก AI"
+                      : "4. ตั้งค่าการพากย์ & จับคู่เสียงกับบุคลิก AI"}
                   </h3>
                 </div>
 
@@ -924,59 +1074,61 @@ export function VoiceSettingsModal({
                     />
                   </label>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div>
-                      <label className="block text-xs font-medium text-[#1F1E1D] mb-1">
-                        รุ่นโมเดล F5-TTS-THAI
-                      </label>
-                      <select
-                        value={
-                          settings.provider === "huggingface"
-                            ? "v1"
-                            : settings.modelVersion
-                        }
-                        disabled={settings.provider === "huggingface"}
-                        onChange={(e) =>
-                          onUpdateSettings({
-                            modelVersion: e.target.value as F5ModelVersion,
-                          })
-                        }
-                        className="w-full px-3 py-1.5 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-xs text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D] disabled:opacity-60"
-                      >
-                        <option value="v1">
-                          {settings.provider === "huggingface"
-                            ? "v1 — ใช้โมเดลไทย v1 อัตโนมัติบน Hugging Face"
-                            : "v1 — เสียงธรรมชาติ โคลนโทนตัวละครดีที่สุด"}
-                        </option>
-                        <option value="v2">v2 — เน้นออกเสียงคำไทยยากๆ แม่นขึ้น (IPA)</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between text-xs font-medium text-[#1F1E1D] mb-1">
-                        <span>ความเร็วเสียงพูด (Speed)</span>
-                        <span>{settings.speed.toFixed(2)}x</span>
+                  {settings.provider !== "gemini" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label className="block text-xs font-medium text-[#1F1E1D] mb-1">
+                          รุ่นโมเดล F5-TTS-THAI
+                        </label>
+                        <select
+                          value={
+                            settings.provider === "huggingface"
+                              ? "v1"
+                              : settings.modelVersion
+                          }
+                          disabled={settings.provider === "huggingface"}
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              modelVersion: e.target.value as F5ModelVersion,
+                            })
+                          }
+                          className="w-full px-3 py-1.5 rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] text-xs text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D] disabled:opacity-60"
+                        >
+                          <option value="v1">
+                            {settings.provider === "huggingface"
+                              ? "v1 — ใช้โมเดลไทย v1 อัตโนมัติบน Hugging Face"
+                              : "v1 — เสียงธรรมชาติ โคลนโทนตัวละครดีที่สุด"}
+                          </option>
+                          <option value="v2">v2 — เน้นออกเสียงคำไทยยากๆ แม่นขึ้น (IPA)</option>
+                        </select>
                       </div>
-                      <input
-                        type="range"
-                        min={0.7}
-                        max={1.2}
-                        step={0.05}
-                        value={settings.speed}
-                        onChange={(e) =>
-                          onUpdateSettings({ speed: Number(e.target.value) })
-                        }
-                        className="w-full accent-[#1F1E1D] cursor-pointer"
-                      />
+
+                      <div>
+                        <div className="flex items-center justify-between text-xs font-medium text-[#1F1E1D] mb-1">
+                          <span>ความเร็วเสียงพูด (Speed)</span>
+                          <span>{settings.speed.toFixed(2)}x</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.7}
+                          max={1.2}
+                          step={0.05}
+                          value={settings.speed}
+                          onChange={(e) =>
+                            onUpdateSettings({ speed: Number(e.target.value) })
+                          }
+                          className="w-full accent-[#1F1E1D] cursor-pointer"
+                        />
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
 
-                {/* Persona Voice Assignment */}
-                {voices.length > 0 && (
+                {/* Persona Voice Assignment (Gemini vs Character Upload) */}
+                {settings.provider === "gemini" ? (
                   <div className="pt-2 border-t border-[#ECEAE3] space-y-2">
                     <div className="text-xs font-medium text-[#1F1E1D]">
-                      เลือกเสียงตัวละครแยกตามบุคลิก AI
+                      เลือกเสียง Gemini แยกตามบุคลิก AI
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div className="flex items-center justify-between gap-2 rounded-xl border border-[#ECEAE3] bg-[#FAF9F5] px-3 py-2">
@@ -984,16 +1136,19 @@ export function VoiceSettingsModal({
                           เริ่มต้น (Default)
                         </span>
                         <select
-                          value={settings.personaVoiceMap["default"] || ""}
+                          value={settings.personaGeminiVoiceMap["default"] || ""}
                           onChange={(e) =>
-                            onAssignPersonaVoice("default", e.target.value)
+                            onAssignPersonaGeminiVoice(
+                              "default",
+                              e.target.value as GeminiVoiceName | ""
+                            )
                           }
-                          className="max-w-[140px] px-2 py-1 rounded-lg border border-[#DFDDD6] bg-white text-xs text-[#1F1E1D]"
+                          className="max-w-[160px] px-2 py-1 rounded-lg border border-[#DFDDD6] bg-white text-xs text-[#1F1E1D]"
                         >
-                          <option value="">ใช้เสียงหลัก</option>
-                          {voices.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              {v.name}
+                          <option value="">ใช้เสียงหลัก ({settings.geminiVoice})</option>
+                          {GEMINI_VOICE_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
                             </option>
                           ))}
                         </select>
@@ -1008,9 +1163,41 @@ export function VoiceSettingsModal({
                             {p.name}
                           </span>
                           <select
-                            value={settings.personaVoiceMap[p.id] || ""}
+                            value={settings.personaGeminiVoiceMap[p.id] || ""}
                             onChange={(e) =>
-                              onAssignPersonaVoice(p.id, e.target.value)
+                              onAssignPersonaGeminiVoice(
+                                p.id,
+                                e.target.value as GeminiVoiceName | ""
+                              )
+                            }
+                            className="max-w-[160px] px-2 py-1 rounded-lg border border-[#DFDDD6] bg-white text-xs text-[#1F1E1D]"
+                          >
+                            <option value="">ใช้เสียงหลัก ({settings.geminiVoice})</option>
+                            {GEMINI_VOICE_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  voices.length > 0 && (
+                    <div className="pt-2 border-t border-[#ECEAE3] space-y-2">
+                      <div className="text-xs font-medium text-[#1F1E1D]">
+                        เลือกเสียงตัวละครแยกตามบุคลิก AI
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#ECEAE3] bg-[#FAF9F5] px-3 py-2">
+                          <span className="text-xs font-medium text-[#1F1E1D] truncate">
+                            เริ่มต้น (Default)
+                          </span>
+                          <select
+                            value={settings.personaVoiceMap["default"] || ""}
+                            onChange={(e) =>
+                              onAssignPersonaVoice("default", e.target.value)
                             }
                             className="max-w-[140px] px-2 py-1 rounded-lg border border-[#DFDDD6] bg-white text-xs text-[#1F1E1D]"
                           >
@@ -1022,9 +1209,34 @@ export function VoiceSettingsModal({
                             ))}
                           </select>
                         </div>
-                      ))}
+
+                        {personas.map((p) => (
+                          <div
+                            key={p.id}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-[#ECEAE3] bg-[#FAF9F5] px-3 py-2"
+                          >
+                            <span className="text-xs font-medium text-[#1F1E1D] truncate">
+                              {p.name}
+                            </span>
+                            <select
+                              value={settings.personaVoiceMap[p.id] || ""}
+                              onChange={(e) =>
+                                onAssignPersonaVoice(p.id, e.target.value)
+                              }
+                              className="max-w-[140px] px-2 py-1 rounded-lg border border-[#DFDDD6] bg-white text-xs text-[#1F1E1D]"
+                            >
+                              <option value="">ใช้เสียงหลัก</option>
+                              {voices.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )
                 )}
               </section>
             </>
@@ -1033,7 +1245,7 @@ export function VoiceSettingsModal({
             <div className="space-y-4">
               <div className="rounded-2xl border border-[#E5E3DC] bg-white p-4 space-y-2">
                 <h3 className="text-sm font-semibold text-[#1F1E1D]">
-                  วิธีเปิดเซิร์ฟเวอร์พากย์เสียงฟรีบน Google Colab (4 ขั้นตอน)
+                  วิธีเปิดเซิร์ฟเวอร์โคลนเสียงฟรีบน Google Colab (4 ขั้นตอน)
                 </h3>
                 <ol className="list-decimal list-inside space-y-1.5 text-xs text-[#4A4945] leading-relaxed">
                   <li>
@@ -1041,7 +1253,8 @@ export function VoiceSettingsModal({
                   </li>
                   <li>
                     ไปที่เมนู <span className="font-semibold text-[#1F1E1D]">Runtime &gt; Change runtime type</span> แล้วเลือกเป็น{" "}
-                    <span className="font-semibold text-[#1F1E1D]">T4 GPU</span> (ฟรี)
+                    <span className="font-semibold text-[#1F1E1D]">T4 GPU</span> (หากรันแล้วยังขึ้น CPU ให้กด{" "}
+                    <span className="font-semibold text-[#1F1E1D]">Runtime &gt; Disconnect and delete runtime</span> แล้วเชื่อมต่อใหม่)
                   </li>
                   <li>
                     ก๊อปปี้ <span className="font-semibold text-[#1F1E1D]">Cell 1</span> ด้านล่างไปวางแล้วกดปุ่ม Play รอติดตั้ง ~1-2 นาที
