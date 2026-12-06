@@ -151,7 +151,14 @@ export async function POST(req: NextRequest) {
 
     if (!text) {
       return NextResponse.json(
-        { error: "ไม่มีข้อความภาษาไทยสำหรับพากย์เสียง" },
+        { error: "ไม่มีข้อความสำหรับพากย์เสียง" },
+        { status: 400 }
+      );
+    }
+
+    if (text.length > 4000) {
+      return NextResponse.json(
+        { error: "ข้อความสำหรับพากย์เสียงยาวเกินกำหนด (สูงสุด 4,000 ตัวอักษรต่อครั้ง)" },
         { status: 400 }
       );
     }
@@ -164,6 +171,12 @@ export async function POST(req: NextRequest) {
     }
 
     const audioBuffer = Buffer.from(refAudioBase64, "base64");
+    if (audioBuffer.length === 0 || audioBuffer.length > 12 * 1024 * 1024) {
+      return NextResponse.json(
+        { error: "ไฟล์เสียงตัวละครต้นแบบมีขนาดไม่ถูกต้องหรือใหญ่เกินกำหนด" },
+        { status: 400 }
+      );
+    }
     const form = new FormData();
     form.append("gen_text", text);
     form.append("ref_text", refText);
@@ -188,7 +201,7 @@ export async function POST(req: NextRequest) {
       const errText = await upstreamRes.text().catch(() => "");
       return NextResponse.json(
         {
-          error: `Colab F5-TTS-THAI ตอบกลับผิดพลาด (${upstreamRes.status})${
+          error: `เซิร์ฟเวอร์ Colab ตอบกลับผิดพลาด (${upstreamRes.status})${
             errText ? `: ${errText.slice(0, 180)}` : ""
           }`,
         },

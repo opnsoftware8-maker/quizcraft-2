@@ -5,6 +5,7 @@ import {
   SavedCharacterVoice,
   VoiceDubbingSettings,
   VoiceBackendProvider,
+  ColabEngine,
   GeminiVoiceName,
   DEFAULT_VOICE_SETTINGS,
   DEFAULT_HF_SPACE_URL,
@@ -16,7 +17,9 @@ import {
   convertAudioFileToWavBase64,
   resolveVoiceForPersona,
   prepareThaiSpeechText,
+  prepareMultilingualSpeechText,
   splitThaiSpeechChunks,
+  splitMultilingualSpeechChunks,
 } from "@/lib/voice-storage";
 import { getCustomApiHeaders } from "@/lib/custom-key";
 import { auth } from "@/lib/firebase";
@@ -412,6 +415,7 @@ export function useVoiceDubbing({
       personaStyleHint?: string;
       voice?: SavedCharacterVoice | null;
       providerOverride?: VoiceBackendProvider;
+      colabEngineOverride?: ColabEngine;
       colabUrlOverride?: string;
       hfSpaceUrlOverride?: string;
       geminiVoiceOverride?: GeminiVoiceName;
@@ -432,6 +436,8 @@ export function useVoiceDubbing({
       const currentSettings = settingsRef.current;
       const provider: VoiceBackendProvider =
         options.providerOverride ?? currentSettings.provider ?? "gemini";
+      const colabEngine: ColabEngine =
+        options.colabEngineOverride ?? currentSettings.colabEngine ?? "f5-tts-th";
       const colabUrl = (options.colabUrlOverride ?? currentSettings.colabUrl)
         .trim()
         .replace(/\/+$/, "");
@@ -452,9 +458,14 @@ export function useVoiceDubbing({
         return { ok: false, error: msg, reason: "missing_config" };
       }
 
-      const cleanThai = prepareThaiSpeechText(options.rawText);
-      if (!cleanThai) {
-        const msg = "ข้อความนี้ไม่มีภาษาไทย (ระบบตั้งค่าไว้พากย์ภาษาไทยเท่านั้น)";
+      const allowEnglish = provider === "colab" && colabEngine === "fish-speech";
+      const cleanSpeech = allowEnglish
+        ? prepareMultilingualSpeechText(options.rawText)
+        : prepareThaiSpeechText(options.rawText);
+      if (!cleanSpeech) {
+        const msg = allowEnglish
+          ? "ข้อความนี้ไม่มีตัวอักษรไทยหรืออังกฤษสำหรับพากย์เสียง"
+          : "ข้อความนี้ไม่มีภาษาไทย (ระบบตั้งค่าไว้พากย์ภาษาไทยเท่านั้น)";
         setVoiceError(msg);
         return { ok: false, error: msg, reason: "no_thai" };
       }
@@ -492,10 +503,10 @@ export function useVoiceDubbing({
         provider === "gemini"
           ? `${resolvedGeminiVoice}:${resolvedGeminiStyle}`
           : provider === "colab"
-            ? `${colabUrl}:${options.voice?.id}:${options.voice?.refText}:${currentSettings.modelVersion}:${currentSettings.step}:${currentSettings.cfg}`
+            ? `${colabEngine}:${colabUrl}:${options.voice?.id}:${options.voice?.refText}:${currentSettings.modelVersion}:${currentSettings.step}:${currentSettings.cfg}`
             : `${hfSpaceUrl}:${options.voice?.id}:${options.voice?.refText}`,
         currentSettings.speed,
-        cleanThai,
+        cleanSpeech,
       ].join("|");
 
       if (!options.skipCache) {
@@ -513,11 +524,13 @@ export function useVoiceDubbing({
         }
       }
 
-      const chunks = splitThaiSpeechChunks(
-        cleanThai,
-        provider === "gemini" ? 480 : provider === "huggingface" ? 80 : 120,
-        provider === "gemini" ? 720 : provider === "huggingface" ? 110 : 180
-      );
+      const chunks = allowEnglish
+        ? splitMultilingualSpeechChunks(cleanSpeech, 220, 320)
+        : splitThaiSpeechChunks(
+            cleanSpeech,
+            provider === "gemini" ? 480 : provider === "huggingface" ? 80 : 120,
+            provider === "gemini" ? 720 : provider === "huggingface" ? 110 : 180
+          );
 
       if (chunks.length === 0) {
         return { ok: false, reason: "no_thai" };
@@ -754,6 +767,7 @@ export function useVoiceDubbing({
       sampleText: string,
       overrides?: {
         provider?: VoiceBackendProvider;
+        colabEngine?: ColabEngine;
         colabUrl?: string;
         hfSpaceUrl?: string;
         geminiVoice?: GeminiVoiceName;
@@ -793,6 +807,7 @@ export function useVoiceDubbing({
         rawText: sampleText,
         voice: target,
         providerOverride: overrides?.provider,
+        colabEngineOverride: overrides?.colabEngine,
         colabUrlOverride: overrides?.colabUrl,
         hfSpaceUrlOverride: overrides?.hfSpaceUrl,
       });

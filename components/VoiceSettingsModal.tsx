@@ -26,6 +26,7 @@ import {
   SavedCharacterVoice,
   VoiceDubbingSettings,
   VoiceBackendProvider,
+  ColabEngine,
   GeminiVoiceName,
   GEMINI_VOICE_OPTIONS,
   GEMINI_STYLE_PRESETS,
@@ -36,6 +37,10 @@ import {
   COLAB_CELL_1_INSTALL,
   COLAB_CELL_2_SERVER,
 } from "@/lib/colab-f5-tts-script";
+import {
+  FISH_SPEECH_CELL_1_INSTALL,
+  FISH_SPEECH_CELL_2_SERVER,
+} from "@/lib/colab-fish-speech-script";
 
 import type { PendingVoiceAudio } from "@/hooks/useVoiceDubbing";
 
@@ -86,6 +91,7 @@ interface VoiceSettingsModalProps {
     sampleText: string,
     overrides?: {
       provider?: VoiceBackendProvider;
+      colabEngine?: ColabEngine;
       colabUrl?: string;
       hfSpaceUrl?: string;
       geminiVoice?: GeminiVoiceName;
@@ -148,7 +154,12 @@ export function VoiceSettingsModal({
   }>({ type: "idle", message: "" });
 
   const [sampleThaiText, setSampleThaiText] = useState<string>(
-    "สวัสดีครับ มีโจทย์หรือบทเรียนอะไรให้ช่วยอธิบายไหมครับ"
+    settings.provider === "colab" && settings.colabEngine === "fish-speech"
+      ? "Hello! How can I help you with your studies today?"
+      : "สวัสดีครับ มีโจทย์หรือบทเรียนอะไรให้ช่วยอธิบายไหมครับ"
+  );
+  const [colabTabEngine, setColabTabEngine] = useState<ColabEngine>(
+    settings.colabEngine || "f5-tts-th"
   );
   const [copiedCell, setCopiedCell] = useState<1 | 2 | null>(null);
 
@@ -252,6 +263,16 @@ export function VoiceSettingsModal({
       });
       const data = await res.json();
       if (res.ok && data.ok) {
+        const detectedEngine: ColabEngine =
+          typeof data.engine === "string" &&
+          data.engine.toLowerCase().includes("fish")
+            ? "fish-speech"
+            : "f5-tts-th";
+        onUpdateSettings({ colabEngine: detectedEngine });
+        setColabTabEngine(detectedEngine);
+        const engineTitle =
+          detectedEngine === "fish-speech" ? "Fish Speech 1.5" : "F5-TTS-THAI";
+
         if (data.hasGpu === false) {
           setConnStatus({
             type: "error",
@@ -265,8 +286,8 @@ export function VoiceSettingsModal({
             type: "success",
             message:
               language === "en"
-                ? `Connected to F5-TTS-THAI on Colab${data.device ? ` (${data.device})` : ""}.`
-                : `เชื่อมต่อ F5-TTS-THAI สำเร็จ${data.device ? ` (${data.device})` : ""} พร้อมพากย์เสียงแล้ว`,
+                ? `Connected to ${engineTitle} on Colab${data.device ? ` (${data.device})` : ""}.`
+                : `เชื่อมต่อ ${engineTitle} สำเร็จ${data.device ? ` (${data.device})` : ""} พร้อมพากย์เสียงแล้ว`,
           });
         }
       } else {
@@ -300,7 +321,7 @@ export function VoiceSettingsModal({
       setUploadStatus({
         type: "error",
         message:
-          "กรุณาพิมพ์ข้อความที่ตัวละครพูดในคลิปเสียงนี้เพื่อให้ F5-TTS-THAI เลียนเสียงได้ตรง",
+          "กรุณาพิมพ์ข้อความที่ตัวละครพูดในคลิปเสียงนี้เพื่อให้โมเดลเลียนเสียงได้ตรง",
       });
       return;
     }
@@ -320,7 +341,7 @@ export function VoiceSettingsModal({
       setUploadStatus({
         type: "success",
         message: wasTrimmed
-          ? `บันทึกเสียง "${voice.name}" แล้ว (ตัดความยาวคลิปเป็น ${voice.durationSec} วินาทีเพื่อให้พากย์ได้เร็วและเสถียร)`
+          ? `บันทึกเสียง "${voice.name}" แล้ว (ตัดเอาเฉพาะ ${voice.durationSec} วินาทีแรกของคลิป ไม่บีบอัด/ไม่เร่งเสียง)`
           : `บันทึกเสียง "${voice.name}" (${voice.durationSec} วินาที) ลงในเครื่องเรียบร้อยแล้ว`,
       });
     } catch (err: any) {
@@ -754,7 +775,57 @@ export function VoiceSettingsModal({
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-2 pt-1">
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-medium text-[#6B6A65] mr-1">
+                        โมเดลบน Colab:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ colabEngine: "f5-tts-th" });
+                          setColabTabEngine("f5-tts-th");
+                          if (
+                            sampleThaiText.trim() ===
+                            "Hello! How can I help you with your studies today?"
+                          ) {
+                            setSampleThaiText(
+                              "สวัสดีครับ มีโจทย์หรือบทเรียนอะไรให้ช่วยอธิบายไหมครับ"
+                            );
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                          settings.colabEngine !== "fish-speech"
+                            ? "border-[#1F1E1D] bg-[#1F1E1D] text-white"
+                            : "border-[#DFDDD6] bg-[#FAF9F5] text-[#4A4945] hover:bg-[#EFECE4]"
+                        }`}
+                      >
+                        F5-TTS-THAI (ภาษาไทย)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ colabEngine: "fish-speech" });
+                          setColabTabEngine("fish-speech");
+                          if (
+                            sampleThaiText.trim() ===
+                            "สวัสดีครับ มีโจทย์หรือบทเรียนอะไรให้ช่วยอธิบายไหมครับ"
+                          ) {
+                            setSampleThaiText(
+                              "Hello! How can I help you with your studies today?"
+                            );
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                          settings.colabEngine === "fish-speech"
+                            ? "border-[#1F1E1D] bg-[#1F1E1D] text-white"
+                            : "border-[#DFDDD6] bg-[#FAF9F5] text-[#4A4945] hover:bg-[#EFECE4]"
+                        }`}
+                      >
+                        Fish Speech 1.5 (อังกฤษ / หลายภาษา)
+                      </button>
+                    </div>
+
                     <div className="flex flex-col sm:flex-row gap-2">
                       <div className="flex-1 relative flex items-center">
                         <Link2 className="w-3.5 h-3.5 text-[#8C8A84] absolute left-3 pointer-events-none" />
@@ -840,7 +911,7 @@ export function VoiceSettingsModal({
                 </div>
                 <p className="text-xs text-[#6B6A65] leading-relaxed">
                   แนะนำไฟล์เสียงตัวละครพูดชัด ไม่มีเสียงเพลง/เสียงรบกวน ความยาว 3–10 วินาที
-                  ระบบจะแปลงเป็น WAV 24kHz และเก็บไว้ในเครื่องให้อัตโนมัติ
+                  (หากคลิปยาวกว่า 10 วินาที ระบบจะตัดเอาเฉพาะ 10 วินาทีแรกด้วยคุณภาพและความเร็วเดิม 100% โดยไม่บีบอัดให้เสียงเพี้ยน)
                 </p>
 
                 <form onSubmit={handleSaveVoice} className="space-y-3">
@@ -938,7 +1009,12 @@ export function VoiceSettingsModal({
                       type="text"
                       value={sampleThaiText}
                       onChange={(e) => setSampleThaiText(e.target.value)}
-                      placeholder="ประโยคภาษาไทยสำหรับกดทดสอบพากย์..."
+                      placeholder={
+                        settings.provider === "colab" &&
+                        settings.colabEngine === "fish-speech"
+                          ? "ข้อความภาษาอังกฤษหรือไทยสำหรับกดทดสอบพากย์..."
+                          : "ประโยคภาษาไทยสำหรับกดทดสอบพากย์..."
+                      }
                       className="sm:w-72 px-2.5 py-1 rounded-lg border border-[#DFDDD6] bg-[#FAF9F5] text-xs text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D]"
                     />
                   )}
@@ -1047,9 +1123,13 @@ export function VoiceSettingsModal({
                                     void onTestVoice(
                                       v.id,
                                       sampleThaiText ||
-                                        "สวัสดีครับ นี่คือเสียงพากย์ภาษาไทยทดสอบ",
+                                        (settings.provider === "colab" &&
+                                        settings.colabEngine === "fish-speech"
+                                          ? "Hello! Nice to meet you."
+                                          : "สวัสดีครับ นี่คือเสียงพากย์ภาษาไทยทดสอบ"),
                                       {
                                         provider: settings.provider,
+                                        colabEngine: settings.colabEngine,
                                         colabUrl: cleanColabUrl || undefined,
                                         hfSpaceUrl: cleanHfUrl,
                                       }
@@ -1139,10 +1219,16 @@ export function VoiceSettingsModal({
                   <label className="flex items-center justify-between gap-3 cursor-pointer">
                     <div>
                       <div className="text-xs font-medium text-[#1F1E1D]">
-                        พากย์เสียงคำตอบ AI อัตโนมัติ (เฉพาะข้อความภาษาไทย)
+                        {settings.provider === "colab" &&
+                        settings.colabEngine === "fish-speech"
+                          ? "พากย์เสียงคำตอบ AI อัตโนมัติ (รองรับอังกฤษ & หลายภาษา)"
+                          : "พากย์เสียงคำตอบ AI อัตโนมัติ (เฉพาะข้อความภาษาไทย)"}
                       </div>
                       <div className="text-[11px] text-[#6B6A65]">
-                        เมื่อ AI ตอบข้อความภาษาไทยเสร็จ จะส่งไปพากย์และเล่นให้อัตโนมัติ
+                        {settings.provider === "colab" &&
+                        settings.colabEngine === "fish-speech"
+                          ? "เมื่อ AI ตอบข้อความเสร็จ จะส่งไปพากย์ผ่าน Fish Speech 1.5 ให้อัตโนมัติ"
+                          : "เมื่อ AI ตอบข้อความภาษาไทยเสร็จ จะส่งไปพากย์และเล่นให้อัตโนมัติ"}
                       </div>
                     </div>
                     <input
@@ -1155,7 +1241,11 @@ export function VoiceSettingsModal({
                     />
                   </label>
 
-                  {settings.provider !== "gemini" && (
+                  {settings.provider !== "gemini" &&
+                    !(
+                      settings.provider === "colab" &&
+                      settings.colabEngine === "fish-speech"
+                    ) && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                       <div>
                         <label className="block text-xs font-medium text-[#1F1E1D] mb-1">
@@ -1342,9 +1432,68 @@ export function VoiceSettingsModal({
           ) : (
             /* Tab 2: Google Colab Copy-Paste Code */
             <div className="space-y-4">
+              {/* Engine Selector for Colab Tab */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setColabTabEngine("f5-tts-th");
+                    setCopiedCell(null);
+                  }}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    colabTabEngine === "f5-tts-th"
+                      ? "border-[#1F1E1D] bg-white"
+                      : "border-[#E5E3DC] bg-white/60 hover:bg-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#1F1E1D]">
+                      F5-TTS-THAI (ภาษาไทย)
+                    </span>
+                    {colabTabEngine === "f5-tts-th" && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#1F1E1D] text-white text-[10px] font-medium">
+                        กำลังดูอยู่
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#6B6A65] mt-1">
+                    โคลนเสียงพูดภาษาไทยและวรรณยุกต์ได้แม่นยำที่สุด
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setColabTabEngine("fish-speech");
+                    setCopiedCell(null);
+                  }}
+                  className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    colabTabEngine === "fish-speech"
+                      ? "border-[#1F1E1D] bg-white"
+                      : "border-[#E5E3DC] bg-white/60 hover:bg-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#1F1E1D]">
+                      Fish Speech 1.5 (อังกฤษ / หลายภาษา)
+                    </span>
+                    {colabTabEngine === "fish-speech" && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#1F1E1D] text-white text-[10px] font-medium">
+                        กำลังดูอยู่
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#6B6A65] mt-1">
+                    โคลนเสียงพูดภาษาอังกฤษ ญี่ปุ่น จีน เกาหลี บน T4 GPU ได้คมชัดมาก
+                  </p>
+                </button>
+              </div>
+
               <div className="rounded-2xl border border-[#E5E3DC] bg-white p-4 space-y-2">
                 <h3 className="text-sm font-semibold text-[#1F1E1D]">
-                  วิธีเปิดเซิร์ฟเวอร์โคลนเสียงฟรีบน Google Colab (4 ขั้นตอน)
+                  {colabTabEngine === "fish-speech"
+                    ? "วิธีเปิด Fish Speech 1.5 ฟรีบน Google Colab (4 ขั้นตอน)"
+                    : "วิธีเปิดเซิร์ฟเวอร์โคลนเสียงฟรีบน Google Colab (4 ขั้นตอน)"}
                 </h3>
                 <ol className="list-decimal list-inside space-y-1.5 text-xs text-[#4A4945] leading-relaxed">
                   <li>
@@ -1356,11 +1505,11 @@ export function VoiceSettingsModal({
                     <span className="font-semibold text-[#1F1E1D]">Runtime &gt; Disconnect and delete runtime</span> แล้วเชื่อมต่อใหม่)
                   </li>
                   <li>
-                    ก๊อปปี้ <span className="font-semibold text-[#1F1E1D]">Cell 1</span> ด้านล่างไปวางแล้วกดปุ่ม Play รอติดตั้ง ~1-2 นาที
+                    ก๊อปปี้ <span className="font-semibold text-[#1F1E1D]">Cell 1</span> ด้านล่างไปวางแล้วกดปุ่ม Play รอติดตั้งและโหลดโมเดล (~2-3 นาที)
                   </li>
                   <li>
-                    เพิ่มช่องโค้ดใหม่ ก๊อปปี้ <span className="font-semibold text-[#1F1E1D]">Cell 2</span> ไปวางแล้วกด Play พอรอโหลดโมเดลเสร็จจะได้ลิงก์{" "}
-                    <span className="font-mono text-[#1F1E1D]">https://....trycloudflare.com</span> ให้นำมาวางในแท็บตั้งค่า
+                    เพิ่มช่องโค้ดใหม่ ก๊อปปี้ <span className="font-semibold text-[#1F1E1D]">Cell 2</span> ไปวางแล้วกด Play พอรอโหลดเสร็จจะได้ลิงก์{" "}
+                    <span className="font-mono text-[#1F1E1D]">https://....trycloudflare.com</span> ให้นำมาวางในแท็บตั้งค่า (โหมด Colab T4 GPU)
                   </li>
                 </ol>
               </div>
@@ -1369,11 +1518,20 @@ export function VoiceSettingsModal({
               <div className="rounded-2xl border border-[#E5E3DC] bg-white overflow-hidden">
                 <div className="px-4 py-2.5 border-b border-[#ECEAE3] bg-[#F5F3EC] flex items-center justify-between">
                   <span className="text-xs font-semibold text-[#1F1E1D]">
-                    Cell 1: ติดตั้ง F5-TTS-THAI
+                    {colabTabEngine === "fish-speech"
+                      ? "Cell 1: ติดตั้ง Fish Speech 1.5"
+                      : "Cell 1: ติดตั้ง F5-TTS-THAI"}
                   </span>
                   <button
                     type="button"
-                    onClick={() => handleCopyCell(1, COLAB_CELL_1_INSTALL)}
+                    onClick={() =>
+                      handleCopyCell(
+                        1,
+                        colabTabEngine === "fish-speech"
+                          ? FISH_SPEECH_CELL_1_INSTALL
+                          : COLAB_CELL_1_INSTALL
+                      )
+                    }
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#DFDDD6] hover:bg-[#EFECE4] text-xs font-medium text-[#1F1E1D] cursor-pointer"
                   >
                     {copiedCell === 1 ? (
@@ -1390,7 +1548,9 @@ export function VoiceSettingsModal({
                   </button>
                 </div>
                 <pre className="p-3.5 text-[11px] font-mono text-[#1F1E1D] overflow-x-auto leading-relaxed bg-[#FAF9F5]">
-                  {COLAB_CELL_1_INSTALL}
+                  {colabTabEngine === "fish-speech"
+                    ? FISH_SPEECH_CELL_1_INSTALL
+                    : COLAB_CELL_1_INSTALL}
                 </pre>
               </div>
 
@@ -1398,11 +1558,20 @@ export function VoiceSettingsModal({
               <div className="rounded-2xl border border-[#E5E3DC] bg-white overflow-hidden">
                 <div className="px-4 py-2.5 border-b border-[#ECEAE3] bg-[#F5F3EC] flex items-center justify-between">
                   <span className="text-xs font-semibold text-[#1F1E1D]">
-                    Cell 2: เปิดเซิร์ฟเวอร์พากย์เสียงและแจกลิงก์
+                    {colabTabEngine === "fish-speech"
+                      ? "Cell 2: เปิดเซิร์ฟเวอร์ Fish Speech 1.5 และแจกลิงก์"
+                      : "Cell 2: เปิดเซิร์ฟเวอร์พากย์เสียงและแจกลิงก์"}
                   </span>
                   <button
                     type="button"
-                    onClick={() => handleCopyCell(2, COLAB_CELL_2_SERVER)}
+                    onClick={() =>
+                      handleCopyCell(
+                        2,
+                        colabTabEngine === "fish-speech"
+                          ? FISH_SPEECH_CELL_2_SERVER
+                          : COLAB_CELL_2_SERVER
+                      )
+                    }
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#DFDDD6] hover:bg-[#EFECE4] text-xs font-medium text-[#1F1E1D] cursor-pointer"
                   >
                     {copiedCell === 2 ? (
@@ -1419,7 +1588,9 @@ export function VoiceSettingsModal({
                   </button>
                 </div>
                 <pre className="p-3.5 text-[11px] font-mono text-[#1F1E1D] overflow-x-auto max-h-72 leading-relaxed bg-[#FAF9F5]">
-                  {COLAB_CELL_2_SERVER}
+                  {colabTabEngine === "fish-speech"
+                    ? FISH_SPEECH_CELL_2_SERVER
+                    : COLAB_CELL_2_SERVER}
                 </pre>
               </div>
             </div>

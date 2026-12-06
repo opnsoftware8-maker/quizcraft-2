@@ -2,6 +2,7 @@ import { markdownToCleanPlainText } from "@/lib/plain-text";
 
 export type F5ModelVersion = "v1" | "v2";
 export type VoiceBackendProvider = "gemini" | "colab" | "huggingface";
+export type ColabEngine = "f5-tts-th" | "fish-speech";
 export const GEMINI_VOICE_OPTIONS = [
   // Female Voices (14)
   { id: "Kore", gender: "female", label: "Kore (หญิง · นุ่มนวล ชัดเจน)", desc: "โทนเสียงสุภาพ อ่อนโยน ฟังสบาย" },
@@ -71,6 +72,7 @@ export interface SavedCharacterVoice {
 export interface VoiceDubbingSettings {
   settingsVersion: number;
   provider: VoiceBackendProvider;
+  colabEngine: ColabEngine;
   geminiVoice: GeminiVoiceName;
   geminiStyle: string;
   personaGeminiVoiceMap: Record<string, GeminiVoiceName>;
@@ -88,6 +90,7 @@ export interface VoiceDubbingSettings {
 export const DEFAULT_VOICE_SETTINGS: VoiceDubbingSettings = {
   settingsVersion: 2,
   provider: "gemini",
+  colabEngine: "f5-tts-th",
   geminiVoice: "Kore",
   geminiStyle: "",
   personaGeminiVoiceMap: {},
@@ -111,7 +114,6 @@ const DB_NAME = "quizcraft_voice_db";
 const DB_VERSION = 1;
 const STORE_NAME = "voices";
 const MAX_REF_SECONDS = 10;
-const TARGET_SAMPLE_RATE = 24000;
 
 export function loadVoiceSettings(): VoiceDubbingSettings {
   if (typeof window === "undefined") return DEFAULT_VOICE_SETTINGS;
@@ -154,9 +156,13 @@ export function loadVoiceSettings(): VoiceDubbingSettings {
       }
     }
 
+    const colabEngine: ColabEngine =
+      parsed.colabEngine === "fish-speech" ? "fish-speech" : "f5-tts-th";
+
     return {
       settingsVersion: 2,
       provider,
+      colabEngine,
       geminiVoice,
       geminiStyle:
         typeof parsed.geminiStyle === "string" ? parsed.geminiStyle.trim() : "",
@@ -337,35 +343,37 @@ export async function convertAudioFileToWavBase64(file: File): Promise<{
   const ctx = new AudioCtx();
   try {
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    const nativeSampleRate = Math.max(8000, Math.round(decoded.sampleRate || 44100));
     const totalDuration = decoded.duration;
-    const clippedDuration = Math.min(totalDuration, MAX_REF_SECONDS);
-    const wasTrimmed = totalDuration > MAX_REF_SECONDS;
-    const targetFrames = Math.max(1, Math.floor(clippedDuration * TARGET_SAMPLE_RATE));
+    const maxFrames = Math.max(1, Math.floor(MAX_REF_SECONDS * nativeSampleRate));
+    const sliceFrames = Math.min(decoded.length, maxFrames);
+    const wasTrimmed = decoded.length > maxFrames || totalDuration > MAX_REF_SECONDS;
+    const clippedDuration = sliceFrames / nativeSampleRate;
 
-    const offline = new OfflineAudioContext(1, targetFrames, TARGET_SAMPLE_RATE);
-    const source = offline.createBufferSource();
-
-    // Mix down to mono cleanly before resampling
-    const monoBuffer = offline.createBuffer(
-      1,
-      Math.min(decoded.length, Math.floor(clippedDuration * decoded.sampleRate)),
-      decoded.sampleRate
-    );
-    const monoData = monoBuffer.getChannelData(0);
-    const channels = decoded.numberOfChannels;
+    // Strictly slice the first MAX_REF_SECONDS at original sample rate & speed (no time-compression or resampler distortion)
+    const pcm = new Float32Array(sliceFrames);
+    const channels = Math.max(1, decoded.numberOfChannels);
     for (let ch = 0; ch < channels; ch++) {
       const chData = decoded.getChannelData(ch);
-      for (let i = 0; i < monoData.length; i++) {
-        monoData[i] += chData[i] / channels;
+      for (let i = 0; i < sliceFrames; i++) {
+        pcm[i] += chData[i] / channels;
       }
     }
 
-    source.buffer = monoBuffer;
-    source.connect(offline.destination);
-    source.start(0);
-    const rendered = await offline.startRendering();
-    const pcm = rendered.getChannelData(0);
-    const wavBytes = encodeFloat32MonoWav(pcm, TARGET_SAMPLE_RATE);
+    // Only attenuate slightly if mixed sum exceeds 0.99 to prevent digital clipping
+    let peak = 0;
+    for (let i = 0; i < sliceFrames; i++) {
+      const abs = Math.abs(pcm[i]);
+      if (abs > peak) peak = abs;
+    }
+    if (peak > 0.99) {
+      const scale = 0.98 / peak;
+      for (let i = 0; i < sliceFrames; i++) {
+        pcm[i] *= scale;
+      }
+    }
+
+    const wavBytes = encodeFloat32MonoWav(pcm, nativeSampleRate);
 
     return {
       audioBase64: uint8ToBase64(wavBytes),
@@ -433,6 +441,32 @@ export function prepareThaiSpeechText(raw: string): string {
 }
 
 /**
+ * Prepares AI reply text for multilingual/English models like Fish Speech 1.5:
+ * keeps English and Thai wording intact while stripping markdown, URLs, and code blocks.
+ */
+export function prepareMultilingualSpeechText(raw: string): string {
+  if (!raw) return "";
+
+  const withoutCode = raw.replace(/```[\s\S]*?```/g, " ");
+  let plain = markdownToCleanPlainText(withoutCode);
+
+  plain = plain
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\[\[EMOTION:[^\]]*\]\]/gi, " ")
+    .replace(/\|/g, " ")
+    .replace(/[~_*^`#<>{}[\]\\…]/g, " ")
+    .replace(/\.{2,}/g, ". ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!/[A-Za-z\u0E00-\u0E7F]/.test(plain)) {
+    return "";
+  }
+
+  return plain;
+}
+
+/**
  * Splits prepared Thai speech text into progressive chunks so the first
  * sentence begins playing rapidly while subsequent chunks prefetch.
  */
@@ -446,6 +480,60 @@ export function splitThaiSpeechChunks(
 
   const rawSegments = normalized
     .split(/(?<=[!?।\n])\s+|(?:\s{2,})/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  for (const seg of rawSegments) {
+    const limit = chunks.length === 0 ? firstMaxLen : nextMaxLen;
+    if (seg.length <= limit) {
+      chunks.push(seg);
+      continue;
+    }
+
+    const words = seg.split(" ");
+    let buf = "";
+    for (const word of words) {
+      const curLimit = chunks.length === 0 ? firstMaxLen : nextMaxLen;
+      const candidate = buf ? `${buf} ${word}` : word;
+      if (candidate.length <= curLimit) {
+        buf = candidate;
+      } else {
+        if (buf) {
+          chunks.push(buf);
+          buf = "";
+        }
+        const newLimit = chunks.length === 0 ? firstMaxLen : nextMaxLen;
+        if (word.length > newLimit) {
+          for (let i = 0; i < word.length; i += newLimit) {
+            chunks.push(word.slice(i, i + newLimit));
+          }
+        } else {
+          buf = word;
+        }
+      }
+    }
+    if (buf) {
+      chunks.push(buf);
+    }
+  }
+
+  return chunks;
+}
+
+/**
+ * Splits English / multilingual speech text cleanly on sentence punctuation (., !, ?).
+ */
+export function splitMultilingualSpeechChunks(
+  cleanText: string,
+  firstMaxLen = 200,
+  nextMaxLen = 300
+): string[] {
+  const normalized = cleanText.replace(/\s+/g, " ").trim();
+  if (!normalized) return [];
+
+  const rawSegments = normalized
+    .split(/(?<=[.!?।\n])\s+|(?:\s{2,})/)
     .map((s) => s.trim())
     .filter(Boolean);
 
