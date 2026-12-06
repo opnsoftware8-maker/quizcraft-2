@@ -421,6 +421,9 @@ export function useVoiceDubbing({
       ok: boolean;
       error?: string;
       reason?: "missing_config" | "no_thai";
+      modelUsed?: string;
+      attempts?: number;
+      audioBytes?: number;
     }> => {
       if (!enabled) {
         return { ok: false };
@@ -472,9 +475,16 @@ export function useVoiceDubbing({
         currentSettings.personaGeminiVoiceMap[personaKey] ??
         currentSettings.geminiVoice ??
         "Kore";
+      const sanitizedPersonaHint = options.personaStyleHint
+        ? options.personaStyleHint
+            .replace(/[*_`#>\[\]{}|\\]/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 90)
+        : "";
       const resolvedGeminiStyle = (
         options.geminiStyleOverride ??
-        (currentSettings.geminiStyle || options.personaStyleHint || "")
+        (currentSettings.geminiStyle || sanitizedPersonaHint || "")
       ).trim();
 
       const cacheKey = [
@@ -505,8 +515,8 @@ export function useVoiceDubbing({
 
       const chunks = splitThaiSpeechChunks(
         cleanThai,
-        provider === "gemini" ? 180 : provider === "huggingface" ? 80 : 120,
-        provider === "gemini" ? 300 : provider === "huggingface" ? 110 : 180
+        provider === "gemini" ? 480 : provider === "huggingface" ? 80 : 120,
+        provider === "gemini" ? 720 : provider === "huggingface" ? 110 : 180
       );
 
       if (chunks.length === 0) {
@@ -520,6 +530,9 @@ export function useVoiceDubbing({
 
       const controller = new AbortController();
       abortRef.current = controller;
+
+      let firstModelUsed: string | undefined;
+      let firstAttempts: number | undefined;
 
       const fetchChunkBlob = async (chunkText: string): Promise<Blob> => {
         if (provider === "gemini") {
@@ -543,6 +556,13 @@ export function useVoiceDubbing({
             throw new Error(
               errJson?.error || `สร้างเสียง Gemini ไม่สำเร็จ (${res.status})`
             );
+          }
+          if (!firstModelUsed) {
+            firstModelUsed = res.headers.get("X-TTS-Model") || undefined;
+            const attemptsHdr = Number(res.headers.get("X-TTS-Attempts") || "");
+            if (Number.isFinite(attemptsHdr) && attemptsHdr > 0) {
+              firstAttempts = attemptsHdr;
+            }
           }
           return res.blob();
         }
@@ -606,6 +626,9 @@ export function useVoiceDubbing({
         for (let i = 1; i < chunks.length; i++) {
           const idx = i;
           const p = chain.then(async () => {
+            if (provider === "gemini") {
+              await new Promise((r) => setTimeout(r, 300));
+            }
             if (
               controller.signal.aborted ||
               sessionId !== playbackSessionRef.current
@@ -645,7 +668,12 @@ export function useVoiceDubbing({
           chunks.length,
           (idx) => chunkPromises[idx]
         );
-        return { ok: true };
+        return {
+          ok: true,
+          modelUsed: firstModelUsed,
+          attempts: firstAttempts,
+          audioBytes: firstBlob.size,
+        };
       } catch (err: any) {
         if (err?.name === "AbortError") {
           return { ok: false };

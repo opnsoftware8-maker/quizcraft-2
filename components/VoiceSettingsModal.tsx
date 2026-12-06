@@ -91,7 +91,13 @@ interface VoiceSettingsModalProps {
       geminiVoice?: GeminiVoiceName;
       geminiStyle?: string;
     }
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    modelUsed?: string;
+    attempts?: number;
+    audioBytes?: number;
+  }>;
   onPreviewReference: (voiceId: string) => void;
   onPlayPendingAudio: () => void;
   onStopPlayback: () => void;
@@ -620,22 +626,48 @@ export function VoiceSettingsModal({
                       />
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={async () => {
                           const isTesting = loadingMessageId === "test:gemini";
                           const isPlaying = playingMessageId === "test:gemini";
                           if (isTesting || isPlaying) {
                             onStopPlayback();
-                          } else {
-                            void onTestVoice(
-                              "gemini",
-                              sampleThaiText ||
-                                "สวัสดีครับ มีโจทย์หรือบทเรียนอะไรให้ช่วยอธิบายไหมครับ",
-                              {
-                                provider: "gemini",
-                                geminiVoice: settings.geminiVoice,
-                                geminiStyle: settings.geminiStyle,
-                              }
-                            );
+                            return;
+                          }
+                          setConnStatus({ type: "idle", message: "" });
+                          const res = await onTestVoice(
+                            "gemini",
+                            sampleThaiText ||
+                              "สวัสดีครับ มีโจทย์หรือบทเรียนอะไรให้ช่วยอธิบายไหมครับ",
+                            {
+                              provider: "gemini",
+                              geminiVoice: settings.geminiVoice,
+                              geminiStyle: settings.geminiStyle,
+                            }
+                          );
+                          if (res.ok) {
+                            const kb = res.audioBytes
+                              ? `${Math.max(1, Math.round(res.audioBytes / 1024))} KB`
+                              : "";
+                            const meta = [
+                              res.modelUsed,
+                              kb,
+                              res.attempts && res.attempts > 1
+                                ? `ลอง ${res.attempts} ครั้ง`
+                                : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ");
+                            setConnStatus({
+                              type: "success",
+                              message: meta
+                                ? `ส่งคำขอจริงและสร้างเสียงสำเร็จแล้ว (${meta})`
+                                : "ส่งคำขอจริงและสร้างเสียงสำเร็จแล้ว",
+                            });
+                          } else if (res.error) {
+                            setConnStatus({
+                              type: "error",
+                              message: res.error,
+                            });
                           }
                         }}
                         className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#1F1E1D] hover:bg-[#33322F] text-white text-xs font-medium transition-colors cursor-pointer shrink-0"
