@@ -1,7 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 
 let defaultAiClient: GoogleGenAI | null = null;
-let defaultTtsAiClient: GoogleGenAI | null = null;
 
 export class MissingGeminiKeyError extends Error {
   readonly code = "MISSING_API_KEY";
@@ -58,38 +57,6 @@ export function getAiClient(customApiKey?: string): GoogleGenAI {
     });
   }
   return defaultAiClient;
-}
-
-export function getTtsAiClient(customApiKey?: string): GoogleGenAI {
-  const key = customApiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
-  if (!key) {
-    throw new MissingGeminiKeyError();
-  }
-
-  if (customApiKey && customApiKey.trim()) {
-    return new GoogleGenAI({
-      apiKey: customApiKey.trim(),
-      apiVersion: "v1beta",
-      httpOptions: {
-        headers: {
-          "User-Agent": "aistudio-build",
-        },
-      },
-    });
-  }
-
-  if (!defaultTtsAiClient) {
-    defaultTtsAiClient = new GoogleGenAI({
-      apiKey: key,
-      apiVersion: "v1beta",
-      httpOptions: {
-        headers: {
-          "User-Agent": "aistudio-build",
-        },
-      },
-    });
-  }
-  return defaultTtsAiClient;
 }
 
 export const ai = {
