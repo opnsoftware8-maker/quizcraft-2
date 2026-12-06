@@ -106,11 +106,7 @@ function parseTtsError(err: unknown): ParsedTtsError {
 
   const isHardQuota =
     mentionsQuotaOr429 &&
-    (lower.includes("limit: 0") ||
-      lower.includes("limit:0") ||
-      lower.includes("billing") ||
-      lower.includes("check your plan") ||
-      lower.includes("free_tier"));
+    (lower.includes("limit: 0") || lower.includes("limit:0"));
 
   const isRateLimit = mentionsQuotaOr429 && !isHardQuota;
 
@@ -365,12 +361,16 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Only continue retry passes when at least one transient error (503/429 rate-limit) occurred
+      // Stop retrying immediately if hard quota (limit: 0) or non-retryable error;
+      // for 429 quota/RPM, allow at most 1 retry pass unless a short retryDelay was given.
       if (
         lastParsedError &&
         !lastParsedError.isUnavailable &&
         !lastParsedError.isRateLimit
       ) {
+        break;
+      }
+      if (lastParsedError?.isRateLimit && pass >= 1) {
         break;
       }
     }
@@ -397,7 +397,7 @@ export async function POST(req: NextRequest) {
     if (reportError?.isHardQuota) {
       return NextResponse.json(
         {
-          error: `API Key นี้ยังไม่มีโควตาใช้งานเสียง Gemini TTS หรือโควตาถูกจำกัดเป็น 0 (429: ${rawDetail}) — ลองเปลี่ยน API Key หรือใช้โหมด Colab T4 GPU`,
+          error: `API Key นี้ถูกจำกัดโควตาเสียง Gemini TTS เป็น 0 (429: ${rawDetail}) — ลองสร้างคีย์ใหม่จากโปรเจกต์/บัญชีอื่น หรือใช้โหมด Colab T4 GPU`,
         },
         { status: 429 }
       );
@@ -406,7 +406,7 @@ export async function POST(req: NextRequest) {
     if (reportError?.isRateLimit) {
       return NextResponse.json(
         {
-          error: `ส่งคำขอเสียงถี่เกินโควตาต่อนาทีของ API Key (ลองส่งแล้ว ${attempts} ครั้ง · 429: ${rawDetail}) กรุณารอสักครู่แล้วกดลองใหม่`,
+          error: `โควตาฟรีของเสียง Gemini TTS ในคีย์นี้เต็มแล้ว (429: ${rawDetail}) — คีย์ฟรีกดพากย์ได้จำกัดต่อนาทีและต่อวัน หากกดหลายรอบจนครบโควตาวันแล้ว ต้องรอรีเซ็ต (เวลา ~15:00 น. ไทย) หรือใช้คีย์จากบัญชี/โปรเจกต์ Google อื่น หรือสลับไปโหมด Colab T4 GPU`,
         },
         { status: 429 }
       );
