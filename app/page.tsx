@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
-import { Loader2 } from "lucide-react";
+import { Loader2, Play, Volume2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Header, AppPage, ChatMode } from "@/components/Header";
 import { ChatComposer } from "@/components/ChatComposer";
@@ -13,11 +13,13 @@ import { useOpenSolverCore } from "@/hooks/useOpenSolverCore";
 import { useChatStream } from "@/hooks/useChatStream";
 import { usePersonas } from "@/hooks/usePersonas";
 import { useStudyHistory } from "@/hooks/useStudyHistory";
+import { useVoiceDubbing } from "@/hooks/useVoiceDubbing";
 import type { StudyHistoryItem } from "@/lib/firestore-study-history";
 import { type ChatUploadedFile, MAX_CHAT_FILES } from "@/lib/chat-files";
 import { tableToTsv } from "@/lib/structured-table";
 import { useLanguage } from "@/lib/language-context";
 import { useFirebase } from "@/lib/firebase-context";
+import { isVoiceAccessAllowed } from "@/lib/voice-access";
 import { retryDynamicImport } from "@/lib/chunk-recovery";
 
 const LearningStudio = dynamic(
@@ -55,6 +57,15 @@ const FeedbackModal = dynamic(
     ),
   { ssr: false }
 );
+const VoiceSettingsModal = dynamic(
+  () =>
+    retryDynamicImport(() =>
+      import("@/components/VoiceSettingsModal").then(
+        (m) => m.VoiceSettingsModal
+      )
+    ),
+  { ssr: false }
+);
 
 function formatMessageForStudio(msg: ChatMessage): string {
   const parts: string[] = [];
@@ -71,6 +82,8 @@ function formatMessageForStudio(msg: ChatMessage): string {
 
 function ChatWorkspace({ userId }: { userId: string }) {
   const { language } = useLanguage();
+  const { user } = useFirebase();
+  const canUseVoice = isVoiceAccessAllowed(user);
   const core = useOpenSolverCore();
   const personaState = usePersonas(userId, {
     customApiKey: core.customApiKey,
@@ -128,6 +141,14 @@ function ChatWorkspace({ userId }: { userId: string }) {
   const [isStudyHistoryModalOpen, setIsStudyHistoryModalOpen] =
     useState<boolean>(false);
   const [isFeedbackOpen, setIsFeedbackOpen] = useState<boolean>(false);
+  const [isVoiceSettingsOpen, setIsVoiceSettingsOpen] = useState<boolean>(false);
+
+  const voice = useVoiceDubbing({
+    enabled: canUseVoice,
+    customApiKey: core.customApiKey,
+  });
+  const prevStreamingRef = useRef<boolean>(false);
+  const autoDubbedIdsRef = useRef<Set<string>>(new Set());
 
   const handleChangePage = (page: AppPage) => {
     if (page === activePage) return;
@@ -223,6 +244,74 @@ function ChatWorkspace({ userId }: { userId: string }) {
     [core]
   );
 
+  const handlePlayMessageVoice = useCallback(
+    async (msg: ChatMessage) => {
+      if (!canUseVoice) return;
+      const targetPersonaId = msg.personaId || personaState.activePersonaId;
+      const targetPersona = personaState.personas.find(
+        (p) => p.id === targetPersonaId
+      );
+      await voice.playMessageVoice(
+        msg.id,
+        msg.content,
+        targetPersonaId,
+        targetPersona?.description
+      );
+    },
+    [
+      canUseVoice,
+      personaState.activePersonaId,
+      personaState.personas,
+      voice,
+    ]
+  );
+
+  const autoPlayThai = canUseVoice && voice.settings.autoPlayThai;
+  const isVoiceConfigured = canUseVoice && voice.isVoiceConfigured;
+  const playMessageVoiceFn = voice.playMessageVoice;
+
+  useEffect(() => {
+    const wasStreaming = prevStreamingRef.current;
+    prevStreamingRef.current = chat.isStreaming;
+
+    if (
+      canUseVoice &&
+      wasStreaming &&
+      !chat.isStreaming &&
+      autoPlayThai &&
+      isVoiceConfigured
+    ) {
+      const latestAi = [...chat.messages]
+        .reverse()
+        .find(
+          (m) => m.role === "assistant" && m.status === "done" && m.content.trim()
+        );
+      if (latestAi && !autoDubbedIdsRef.current.has(latestAi.id)) {
+        autoDubbedIdsRef.current.add(latestAi.id);
+        const targetPersonaId =
+          latestAi.personaId || personaState.activePersonaId;
+        const targetPersona = personaState.personas.find(
+          (p) => p.id === targetPersonaId
+        );
+        void playMessageVoiceFn(
+          latestAi.id,
+          latestAi.content,
+          targetPersonaId,
+          targetPersona?.description
+        );
+      }
+    }
+  }, [
+    autoPlayThai,
+    canUseVoice,
+    chat.isStreaming,
+    chat.messages,
+    isVoiceConfigured,
+    personaState.activePersonaId,
+    personaState.personas,
+    playMessageVoiceFn,
+  ]);
+
   const hasMessages = chat.messages.length > 0;
 
   return (
@@ -232,6 +321,9 @@ function ChatWorkspace({ userId }: { userId: string }) {
         onChangePage={handleChangePage}
         onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
         onOpenPersonaModal={() => setIsPersonaModalOpen(true)}
+        onOpenVoiceSettings={
+          canUseVoice ? () => setIsVoiceSettingsOpen(true) : undefined
+        }
         onOpenFeedback={() => setIsFeedbackOpen(true)}
         onNewChat={handleNewChat}
         personas={personaState.personas}
@@ -268,10 +360,60 @@ function ChatWorkspace({ userId }: { userId: string }) {
                     onFeedback={chat.toggleFeedback}
                     onCreateQuizFromMessage={handleCreateQuizFromMessage}
                     onSummarizeFromMessage={handleSummarizeFromMessage}
+                    onPlayVoice={canUseVoice ? handlePlayMessageVoice : undefined}
+                    loadingVoiceMsgId={canUseVoice ? voice.loadingMessageId : null}
+                    playingVoiceMsgId={canUseVoice ? voice.playingMessageId : null}
                     personas={personaState.personas}
                     emotions={personaState.emotions}
                     activePersona={personaState.activePersona}
                   />
+                  {canUseVoice &&
+                    (voice.voiceError || voice.pendingAudio) &&
+                    !isVoiceSettingsOpen && (
+                      <div className="px-4 pb-1.5">
+                        <div className="max-w-3xl mx-auto rounded-xl border border-[#DFDDD6] bg-white px-3 py-2 text-xs text-[#1F1E1D] flex flex-wrap items-center justify-between gap-2 shadow-xs">
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <Volume2 className="w-3.5 h-3.5 text-[#6B6A65] shrink-0" />
+                            <span className="truncate">
+                              {voice.voiceError || "สร้างเสียงพากย์พร้อมเล่นแล้ว"}
+                            </span>
+                          </div>
+                          {voice.pendingAudio && (
+                            <button
+                              type="button"
+                              onClick={() => void voice.playPendingAudio()}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1F1E1D] text-white text-xs font-medium cursor-pointer shrink-0"
+                            >
+                              <Play className="w-3 h-3" />
+                              <span>เล่นเสียง</span>
+                            </button>
+                          )}
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                voice.clearVoiceError();
+                                setIsVoiceSettingsOpen(true);
+                              }}
+                              className="font-medium underline underline-offset-2 cursor-pointer"
+                            >
+                              ตั้งค่าเสียง
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                voice.clearVoiceError();
+                                voice.stopPlayback();
+                              }}
+                              aria-label="ปิดแจ้งเตือน"
+                              className="p-0.5 text-[#6B6A65] hover:text-[#1F1E1D] cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   <div className="shrink-0 w-full px-3 sm:px-4 pb-3 sm:pb-4 pt-1 bg-[#FAF9F5]">
                     <div className="w-full max-w-3xl mx-auto">
                       <ChatComposer
@@ -371,6 +513,25 @@ function ChatWorkspace({ userId }: { userId: string }) {
         isOpen={isFeedbackOpen}
         onClose={() => setIsFeedbackOpen(false)}
       />
+
+      {canUseVoice && isVoiceSettingsOpen && (
+        <VoiceSettingsModal
+          isOpen={isVoiceSettingsOpen}
+          onClose={() => setIsVoiceSettingsOpen(false)}
+          settings={voice.settings}
+          personas={personaState.personas}
+          loadingMessageId={voice.loadingMessageId}
+          playingMessageId={voice.playingMessageId}
+          pendingAudio={voice.pendingAudio}
+          voiceError={voice.voiceError}
+          onClearVoiceError={voice.clearVoiceError}
+          onUpdateSettings={voice.updateSettings}
+          onAssignPersonaGeminiVoice={voice.assignGeminiVoiceToPersona}
+          onTestVoice={voice.testVoice}
+          onPlayPendingAudio={voice.playPendingAudio}
+          onStopPlayback={voice.stopPlayback}
+        />
+      )}
     </div>
   );
 }

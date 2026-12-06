@@ -16,6 +16,9 @@ import {
   Compass,
   PenLine,
   FileText,
+  Volume2,
+  Square,
+  Loader2,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
@@ -104,6 +107,9 @@ interface ChatMessageListProps {
   onFeedback: (aiMessageId: string, vote: "up" | "down") => void;
   onCreateQuizFromMessage?: (msg: ChatMessage) => void;
   onSummarizeFromMessage?: (msg: ChatMessage) => void;
+  onPlayVoice?: (msg: ChatMessage) => void;
+  loadingVoiceMsgId?: string | null;
+  playingVoiceMsgId?: string | null;
   personas?: AiPersona[];
   emotions?: AiEmotion[];
   activePersona?: AiPersona | null;
@@ -234,6 +240,9 @@ interface ChatMessageRowProps {
   onFeedback: (aiMessageId: string, vote: "up" | "down") => void;
   onCreateQuizFromMessage?: (msg: ChatMessage) => void;
   onSummarizeFromMessage?: (msg: ChatMessage) => void;
+  onPlayVoice?: (msg: ChatMessage) => void;
+  isVoiceLoading?: boolean;
+  isVoicePlaying?: boolean;
   onExpandTable: (table: StructuredTableData) => void;
   onExpandCanvas: (canvas: MathCanvasData) => void;
 }
@@ -252,6 +261,9 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
   onFeedback,
   onCreateQuizFromMessage,
   onSummarizeFromMessage,
+  onPlayVoice,
+  isVoiceLoading,
+  isVoicePlaying,
   onExpandTable,
   onExpandCanvas,
 }: ChatMessageRowProps) {
@@ -506,6 +518,66 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
             />
           </button>
 
+          {/* Gemini Voice Dubbing */}
+          {msg.status === "done" && hasText && onPlayVoice && (
+            <button
+              type="button"
+              onClick={() => onPlayVoice(msg)}
+              className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                isVoicePlaying || isVoiceLoading
+                  ? "bg-[#1F1E1D] text-white"
+                  : "text-[#6B6A65] hover:text-[#1F1E1D] hover:bg-[#EFECE4]"
+              }`}
+              aria-label={
+                isVoiceLoading
+                  ? language === "en"
+                    ? "Synthesizing voice..."
+                    : "กำลังสร้างเสียงพากย์..."
+                  : isVoicePlaying
+                    ? language === "en"
+                      ? "Stop voice"
+                      : "หยุดเสียงพากย์"
+                    : language === "en"
+                      ? "Listen with Gemini voice"
+                      : "ฟังเสียงพากย์ Gemini"
+              }
+              title={
+                isVoiceLoading
+                  ? language === "en"
+                    ? "Synthesizing..."
+                    : "กำลังสร้างเสียงพากย์..."
+                  : isVoicePlaying
+                    ? language === "en"
+                      ? "Stop"
+                      : "หยุดเสียงพากย์"
+                    : language === "en"
+                      ? "Listen"
+                      : "ฟังเสียง"
+              }
+            >
+              {isVoiceLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : isVoicePlaying ? (
+                <Square className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {isVoiceLoading
+                  ? language === "en"
+                    ? "Synthesizing..."
+                    : "กำลังพากย์..."
+                  : isVoicePlaying
+                    ? language === "en"
+                      ? "Stop"
+                      : "หยุด"
+                    : language === "en"
+                      ? "Listen"
+                      : "ฟังเสียง"}
+              </span>
+            </button>
+          )}
+
           {/* 5 & 6. Create Quiz + Summarize directly from this response */}
           {msg.status === "done" &&
             (hasText || hasTables || hasMistakeReviews || hasCanvases) &&
@@ -559,6 +631,9 @@ export function ChatMessageList({
   onFeedback,
   onCreateQuizFromMessage,
   onSummarizeFromMessage,
+  onPlayVoice,
+  loadingVoiceMsgId,
+  playingVoiceMsgId,
   personas = [],
   emotions = [],
   activePersona = null,
@@ -709,6 +784,9 @@ export function ChatMessageList({
               onFeedback={onFeedback}
               onCreateQuizFromMessage={onCreateQuizFromMessage}
               onSummarizeFromMessage={onSummarizeFromMessage}
+              onPlayVoice={onPlayVoice}
+              isVoiceLoading={loadingVoiceMsgId === msg.id}
+              isVoicePlaying={playingVoiceMsgId === msg.id}
               onExpandTable={setExpandedTable}
               onExpandCanvas={setExpandedCanvas}
             />

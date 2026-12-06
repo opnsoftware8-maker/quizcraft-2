@@ -18,6 +18,7 @@ import {
   MessageCircle,
   GraduationCap,
   Loader2,
+  Volume2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useLanguage } from "@/lib/language-context";
@@ -35,6 +36,7 @@ interface HeaderProps {
   onChangePage: (page: AppPage) => void;
   onOpenApiKeyModal: () => void;
   onOpenPersonaModal: () => void;
+  onOpenVoiceSettings?: () => void;
   onOpenFeedback: () => void;
   onNewChat: () => void;
   personas: AiPersona[];
@@ -56,6 +58,7 @@ export function Header({
   onChangePage,
   onOpenApiKeyModal,
   onOpenPersonaModal,
+  onOpenVoiceSettings,
   onOpenFeedback,
   onNewChat,
   personas,
@@ -700,6 +703,25 @@ export function Header({
                     <UserCog className="w-4 h-4 text-[#1F1E1D] shrink-0" />
                     <span>{language === "en" ? "Personas" : "บุคลิก"}</span>
                   </button>
+
+                  {onOpenVoiceSettings && (
+                    <button
+                      type="button"
+                      id="sidebar-voice-settings-btn"
+                      onClick={() => {
+                        setIsOpen(false);
+                        onOpenVoiceSettings();
+                      }}
+                      className="w-full flex items-center gap-3.5 px-3 py-2 rounded-xl text-sm font-medium text-[#1F1E1D] hover:bg-[#EFECE4] transition-colors cursor-pointer text-left"
+                    >
+                      <Volume2 className="w-4 h-4 text-[#1F1E1D] shrink-0" />
+                      <span>
+                        {language === "en"
+                          ? "AI Voice Dubbing"
+                          : "เสียงพากย์ AI (Gemini)"}
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
