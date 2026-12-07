@@ -3,6 +3,7 @@
 import React, { useEffect, useSyncExternalStore } from "react";
 import { WifiOff } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
+import { isChunkLoadError, tryAutoRecoverChunkError } from "@/lib/chunk-recovery";
 
 function subscribeOnlineStatus(callback: () => void) {
   window.addEventListener("online", callback);
@@ -42,10 +43,34 @@ export function PwaManager() {
     };
     window.addEventListener("beforeinstallprompt", capturePrompt);
 
+    const handleGlobalError = (event: ErrorEvent) => {
+      const filename = String(event.filename || "");
+      const msg = String(event.message || "");
+      const errObj = event.error || (msg ? { name: "SyntaxError", message: msg } : null);
+      const isNextScriptSyntax =
+        (/Unexpected token ['"]?</i.test(msg) || /Invalid or unexpected token/i.test(msg)) &&
+        (!filename || filename.includes("/_next/") || filename.startsWith(window.location.origin));
+      if (isNextScriptSyntax || isChunkLoadError(errObj)) {
+        tryAutoRecoverChunkError();
+      }
+    };
+
+    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      if (isChunkLoadError(event.reason)) {
+        tryAutoRecoverChunkError();
+      }
+    };
+
+    window.addEventListener("error", handleGlobalError);
+    window.addEventListener("unhandledrejection", handleUnhandledRejection);
+
     // Register Service Worker for PWA installability
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker
-        .register("/sw.js", { scope: "/" })
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .then((reg) => {
+          void reg.update().catch(() => undefined);
+        })
         .catch((err) => {
           console.warn("Service Worker registration failed:", err);
         });
@@ -53,6 +78,8 @@ export function PwaManager() {
 
     return () => {
       window.removeEventListener("beforeinstallprompt", capturePrompt);
+      window.removeEventListener("error", handleGlobalError);
+      window.removeEventListener("unhandledrejection", handleUnhandledRejection);
     };
   }, []);
 

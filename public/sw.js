@@ -1,6 +1,5 @@
-const CACHE_NAME = "quizcraft-pwa-v1";
+const CACHE_NAME = "quizcraft-pwa-v2";
 const STATIC_ASSETS = [
-  "/",
   "/manifest.webmanifest",
   "/icon.svg",
   "/pwa-192x192.png",
@@ -46,17 +45,17 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Only handle same-origin HTTP(S) requests; bypass API, HMR, and Firebase auth handlers
+  // Only handle same-origin HTTP(S) requests; never intercept API, Next.js build chunks, or Firebase auth handlers
   if (url.origin !== self.location.origin) return;
   if (
     url.pathname.startsWith("/api/") ||
-    url.pathname.startsWith("/_next/webpack-hmr") ||
+    url.pathname.startsWith("/_next/") ||
     url.pathname.startsWith("/__/")
   ) {
     return;
   }
 
-  // Cache-first for static PWA icons and manifest
+  // Cache-first for static PWA icons
   if (
     url.pathname === "/icon.svg" ||
     url.pathname === "/apple-touch-icon.png" ||
@@ -78,29 +77,37 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first for document navigation with cached shell fallback when offline
+  // Network-only on dev hosts to avoid serving stale HTML pointing to invalidated dev chunks
+  const isDevHost =
+    url.hostname === "localhost" ||
+    url.hostname === "127.0.0.1" ||
+    url.hostname.startsWith("ais-dev-");
+
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: "no-store" })
         .then((response) => {
-          if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          if (!isDevHost && response && response.ok) {
+            const contentType = response.headers.get("content-type") || "";
+            if (contentType.includes("text/html")) {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
           }
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match(request);
-          if (cached) return cached;
-          const rootCached = await caches.match("/");
-          return (
-            rootCached ||
-            new Response("Offline", {
-              status: 503,
-              statusText: "Service Unavailable",
-              headers: { "Content-Type": "text/plain; charset=utf-8" },
-            })
-          );
+          if (!isDevHost) {
+            const cached = await caches.match(request);
+            if (cached) return cached;
+            const rootCached = await caches.match("/");
+            if (rootCached) return rootCached;
+          }
+          return new Response("Offline", {
+            status: 503,
+            statusText: "Service Unavailable",
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          });
         })
     );
   }

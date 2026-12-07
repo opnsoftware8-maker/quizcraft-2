@@ -17,7 +17,10 @@ export function isChunkLoadError(error: unknown): boolean {
     /ChunkLoadError/i.test(message) ||
     /Loading chunk [\w.-]+ failed/i.test(message) ||
     /Loading CSS chunk [\w.-]+ failed/i.test(message) ||
-    /Failed to fetch dynamically imported module/i.test(message)
+    /Failed to fetch dynamically imported module/i.test(message) ||
+    (name === "SyntaxError" &&
+      (/Unexpected token ['"]?</i.test(message) ||
+        /Invalid or unexpected token/i.test(message)))
   );
 }
 
@@ -29,7 +32,15 @@ export function tryAutoRecoverChunkError(): boolean {
     const now = Date.now();
     if (!Number.isFinite(lastReload) || now - lastReload > CHUNK_RELOAD_COOLDOWN_MS) {
       window.sessionStorage.setItem(CHUNK_RELOAD_STORAGE_KEY, String(now));
-      window.location.reload();
+      if (typeof caches !== "undefined") {
+        void caches.keys().then((keys) =>
+          Promise.all(keys.map((key) => caches.delete(key)))
+        ).finally(() => {
+          window.location.reload();
+        });
+      } else {
+        window.location.reload();
+      }
       return true;
     }
   } catch {
