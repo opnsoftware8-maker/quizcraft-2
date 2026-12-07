@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
+import { generateContentWithMeta, isMissingGeminiKeyError } from "@/lib/gemini";
 import { Type } from "@google/genai";
+import {
+  resolveRequestAuditContext,
+  recordAndNotifyAiUsage,
+} from "@/lib/server-usage-audit";
 
 export async function POST(req: NextRequest) {
   try {
@@ -57,8 +61,9 @@ ${notes.trim()}
 """`;
 
     const customApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
-    const response = await generateContentWithFallback({
+    const { response, model, usage } = await generateContentWithMeta({
       contents: prompt,
       apiKey: customApiKey,
       config: {
@@ -107,6 +112,16 @@ ${notes.trim()}
       rubricGuide: q.rubricGuide || "เกณฑ์การให้คะแนนอิงความครบถ้วนของแนวคิด",
       sourceQuote: q.sourceQuote || "",
     }));
+
+    await recordAndNotifyAiUsage({
+      context: auditContext,
+      endpoint: "generate-subjective",
+      outcome: "success",
+      modelsUsed: [model],
+      usage,
+      detailsNote: `สร้างข้อสอบอัตนัย ${questions.length} ข้อ | หัวข้อ: ${String(parsed.title || "-").slice(0, 60)}`,
+      sendEmail: true,
+    });
 
     return NextResponse.json({
       title: parsed.title || "แบบทดสอบข้อเขียนและประเมิน Rubrics",

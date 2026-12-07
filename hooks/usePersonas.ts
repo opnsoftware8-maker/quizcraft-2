@@ -5,6 +5,7 @@ import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
 import { db, handleFirestoreError, OperationType } from "@/lib/firebase";
 import { useFirebase } from "@/lib/firebase-context";
 import { getCustomApiHeaders } from "@/lib/custom-key";
+import { getFirebaseAuthHeaders } from "@/lib/auth-headers";
 import {
   DEFAULT_PERSONA_KEY,
   STARTER_PERSONA_IDS,
@@ -314,10 +315,12 @@ export function usePersonas(userId: string, options?: UsePersonasOptions) {
       }
 
       try {
+        const authHeaders = await getFirebaseAuthHeaders();
         const res = await fetch("/api/generate-persona-greetings", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            ...authHeaders,
             ...getCustomApiHeaders(customApiKeyRef.current),
           },
           body: JSON.stringify({

@@ -8,6 +8,7 @@ import {
   StudySummaryData,
 } from "@/types/exam";
 import { getStoredCustomApiKey, getCustomApiHeaders } from "@/lib/custom-key";
+import { getFirebaseAuthHeaders } from "@/lib/auth-headers";
 import { notifySummaryStarted, notifyExamStarted } from "@/lib/analytics";
 import { useLanguage } from "@/lib/language-context";
 
@@ -111,10 +112,12 @@ export function useOpenSolverCore() {
     const promptToSend = summaryCustomPrompt !== undefined ? summaryCustomPrompt : "";
 
     try {
+      const authHeaders = await getFirebaseAuthHeaders();
       const res = await fetch("/api/summarize-notes", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...authHeaders,
           ...getCustomApiHeaders(customApiKey),
         },
         body: JSON.stringify({
@@ -157,10 +160,12 @@ export function useOpenSolverCore() {
     notifySummaryStarted("มีผู้ใช้ได้ใช้งานระบบการสรุปเนื้อหาแล้ว (จากเฉลยโจทย์ปัญหา)");
 
     try {
+      const authHeaders = await getFirebaseAuthHeaders();
       const res = await fetch("/api/summarize-notes", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...authHeaders,
           ...getCustomApiHeaders(customApiKey),
         },
         body: JSON.stringify({
@@ -218,10 +223,12 @@ export function useOpenSolverCore() {
     const promptToSend = opts.customPrompt !== undefined ? opts.customPrompt : customPrompt;
 
     try {
+      const authHeaders = await getFirebaseAuthHeaders();
       const res = await fetch("/api/generate-exam", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...authHeaders,
           ...getCustomApiHeaders(customApiKey),
         },
         body: JSON.stringify({
@@ -283,10 +290,12 @@ export function useOpenSolverCore() {
     const promptToSend = promptOverride !== undefined ? promptOverride : customPrompt;
 
     try {
+      const authHeaders = await getFirebaseAuthHeaders();
       const res = await fetch("/api/generate-flashcards", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...authHeaders,
           ...getCustomApiHeaders(customApiKey),
         },
         body: JSON.stringify({
@@ -333,10 +342,12 @@ export function useOpenSolverCore() {
     const promptToSend = promptOverride !== undefined ? promptOverride : customPrompt;
 
     try {
+      const authHeaders = await getFirebaseAuthHeaders();
       const res = await fetch("/api/generate-subjective", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...authHeaders,
           ...getCustomApiHeaders(customApiKey),
         },
         body: JSON.stringify({

@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
+import { generateContentWithMeta, isMissingGeminiKeyError } from "@/lib/gemini";
 import { Type } from "@google/genai";
+import {
+  resolveRequestAuditContext,
+  recordAndNotifyAiUsage,
+} from "@/lib/server-usage-audit";
 
 export async function POST(req: NextRequest) {
   try {
@@ -67,8 +71,9 @@ EVALUATION TASK:
 Language: Thai.`;
 
     const customApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
-    const response = await generateContentWithFallback({
+    const { response, model, usage } = await generateContentWithMeta({
       contents: prompt,
       apiKey: customApiKey,
       config: {
@@ -139,6 +144,16 @@ Language: Thai.`;
       else if (percentage >= 50) verdict = "ปานกลาง (Developing)";
       else verdict = "ต้องทบทวนเพิ่ม (Learning Gap)";
     }
+
+    await recordAndNotifyAiUsage({
+      context: auditContext,
+      endpoint: "grade-subjective",
+      outcome: "success",
+      modelsUsed: [model],
+      usage,
+      detailsNote: `ตรวจข้อเขียนอัตนัย (ได้ ${clampedScore}/10 คะแนน)`,
+      sendEmail: true,
+    });
 
     return NextResponse.json({
       score: clampedScore,

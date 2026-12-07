@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
+import { generateContentWithMeta, isMissingGeminiKeyError } from "@/lib/gemini";
 import { Type } from "@google/genai";
+import {
+  resolveRequestAuditContext,
+  recordAndNotifyAiUsage,
+} from "@/lib/server-usage-audit";
 
 export async function POST(req: NextRequest) {
   try {
@@ -80,8 +84,9 @@ ${notes.trim()}
 """`;
 
     const customApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
-    const response = await generateContentWithFallback({
+    const { response, model, usage } = await generateContentWithMeta({
       contents: prompt,
       apiKey: customApiKey,
       config: {
@@ -183,6 +188,16 @@ ${notes.trim()}
         difficulty: q.difficulty === "analysis" ? "analysis" : "recall",
         keyConcept: q.keyConcept || "ประเด็นสำคัญ",
       };
+    });
+
+    await recordAndNotifyAiUsage({
+      context: auditContext,
+      endpoint: "generate-exam",
+      outcome: "success",
+      modelsUsed: [model],
+      usage,
+      detailsNote: `สร้างข้อสอบ ${questions.length} ข้อ (${difficulty}) | ความยาวโน้ต ${notes.trim().length} ตัวอักษร`,
+      sendEmail: true,
     });
 
     return NextResponse.json({

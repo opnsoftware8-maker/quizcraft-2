@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ThinkingLevel, Type } from "@google/genai";
-import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
+import { generateContentWithMeta, isMissingGeminiKeyError } from "@/lib/gemini";
+import {
+  resolveRequestAuditContext,
+  recordAndNotifyAiUsage,
+} from "@/lib/server-usage-audit";
 
 const MAX_GREETINGS_PER_REQUEST = 1000;
 
@@ -127,6 +131,7 @@ export async function POST(req: NextRequest) {
     const language = body?.language === "en" ? "en" : "th";
     const customApiKey: string | undefined =
       body?.customApiKey || req.headers.get("x-gemini-api-key") || undefined;
+    const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
     const previousGreetings: string[] = Array.isArray(body?.previousGreetings)
       ? body.previousGreetings
@@ -183,7 +188,7 @@ Requirements:
     }).
 6. Plain text ONLY: NO emojis, NO emoticons/kaomoji if decorative, NO numbering, NO bullet points, NO markdown formatting, NO surrounding quotes, and NO bracketed stage directions.`;
 
-    const response = await generateContentWithFallback({
+    const { response, model, usage } = await generateContentWithMeta({
       contents: prompt,
       apiKey: customApiKey,
       config: {
@@ -219,6 +224,16 @@ Requirements:
       deduped.push(cleaned);
       if (deduped.length >= MAX_GREETINGS_PER_REQUEST) break;
     }
+
+    await recordAndNotifyAiUsage({
+      context: auditContext,
+      endpoint: "generate-persona-greetings",
+      outcome: deduped.length > 0 ? "success" : "error",
+      modelsUsed: [model],
+      usage,
+      detailsNote: `สร้างคำทักทายตัวละคร "${effectiveName}" จำนวน ${deduped.length} ประโยค`,
+      sendEmail: true,
+    });
 
     if (deduped.length === 0) {
       return NextResponse.json(

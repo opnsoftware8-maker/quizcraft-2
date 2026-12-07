@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { SubjectiveQuestion, SubjectiveGradingResult } from "@/types/exam";
 import { getCustomApiHeaders } from "@/lib/custom-key";
+import { getFirebaseAuthHeaders } from "@/lib/auth-headers";
 import { useLanguage } from "@/lib/language-context";
 import { SaveToHistoryButton } from "@/components/SaveToHistoryButton";
 
@@ -68,10 +69,12 @@ export function SubjectiveExamView({
     setErrorMsg(null);
 
     try {
+      const authHeaders = await getFirebaseAuthHeaders();
       const res = await fetch("/api/grade-subjective", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...authHeaders,
           ...getCustomApiHeaders(),
         },
         body: JSON.stringify({

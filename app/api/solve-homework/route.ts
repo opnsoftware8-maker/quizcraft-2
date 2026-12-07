@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Type } from "@google/genai";
-import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
+import { generateContentWithMeta, isMissingGeminiKeyError } from "@/lib/gemini";
 import { StructuredHomeworkSolution } from "@/types/exam";
+import {
+  resolveRequestAuditContext,
+  recordAndNotifyAiUsage,
+} from "@/lib/server-usage-audit";
 
 const homeworkSchema = {
   type: Type.OBJECT,
@@ -183,6 +187,7 @@ export async function POST(req: NextRequest) {
 
     const headerApiKey = req.headers.get("x-gemini-api-key") || undefined;
     const effectiveApiKey = customApiKey || headerApiKey;
+    const auditContext = await resolveRequestAuditContext(req, effectiveApiKey);
 
     const userInstruction = promptInstruction?.trim() || "ตอบเฉลยละเอียด พร้อมแสดงวิธีทำทีละขั้นตอนอย่างชัดเจน";
 
@@ -229,7 +234,7 @@ ${isEn
       }
     }
 
-    const response = await generateContentWithFallback({
+    const { response, model, usage } = await generateContentWithMeta({
       contents: contents,
       apiKey: effectiveApiKey,
       config: {
@@ -271,6 +276,16 @@ ${isEn
     if (!solutionData.rawMarkdownExport) {
       solutionData.rawMarkdownExport = buildMarkdownFromSolution(solutionData, language);
     }
+
+    await recordAndNotifyAiUsage({
+      context: auditContext,
+      endpoint: "solve-homework",
+      outcome: "success",
+      modelsUsed: [model],
+      usage,
+      detailsNote: `แก้โจทย์การบ้าน (${allImages.length} รูปภาพ, ข้อความ ${String(problemText || "").trim().length} ตัวอักษร)`,
+      sendEmail: true,
+    });
 
     return NextResponse.json({
       solution: solutionData,

@@ -1,4 +1,5 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, GenerateContentResponse } from "@google/genai";
+import type { TokenUsageMetrics } from "@/lib/server-usage-audit";
 
 let defaultAiClient: GoogleGenAI | null = null;
 let defaultTtsAiClient: GoogleGenAI | null = null;
@@ -143,12 +144,42 @@ function isAuthOrKeyError(error: any): boolean {
   );
 }
 
-export async function generateContentWithFallback(options: {
+export function extractUsageMetadata(
+  response: GenerateContentResponse | null | undefined
+): TokenUsageMetrics {
+  const um = response?.usageMetadata;
+  const promptTokens = Math.max(0, Number(um?.promptTokenCount) || 0);
+  const candidatesTokens = Math.max(0, Number(um?.candidatesTokenCount) || 0);
+  const thoughtTokens = Math.max(0, Number(um?.thoughtsTokenCount) || 0);
+  const cachedContentTokens = Math.max(
+    0,
+    Number(um?.cachedContentTokenCount) || 0
+  );
+  const outputTokens = candidatesTokens + thoughtTokens;
+  const totalTokens = Math.max(
+    promptTokens + outputTokens,
+    Number(um?.totalTokenCount) || 0
+  );
+  return {
+    promptTokens,
+    candidatesTokens,
+    thoughtTokens,
+    cachedContentTokens,
+    outputTokens,
+    totalTokens,
+  };
+}
+
+export async function generateContentWithMeta(options: {
   contents: any;
   config?: any;
   models?: string[];
   apiKey?: string;
-}) {
+}): Promise<{
+  response: GenerateContentResponse;
+  model: string;
+  usage: TokenUsageMetrics;
+}> {
   const models =
     options.models && options.models.length > 0 ? options.models : TEXT_MODELS;
   let lastError: any = null;
@@ -187,7 +218,11 @@ export async function generateContentWithFallback(options: {
         });
 
         if (response && response.text) {
-          return response;
+          return {
+            response,
+            model,
+            usage: extractUsageMetadata(response),
+          };
         }
       } catch (err: any) {
         lastError = err;
@@ -233,6 +268,16 @@ export async function generateContentWithFallback(options: {
     finalError ||
     new Error("ไม่สามารถประมวลผลผ่านระบบ AI ได้ กรุณาลองใหม่อีกครั้ง")
   );
+}
+
+export async function generateContentWithFallback(options: {
+  contents: any;
+  config?: any;
+  models?: string[];
+  apiKey?: string;
+}) {
+  const { response } = await generateContentWithMeta(options);
+  return response;
 }
 
 export async function generateChatStreamWithFallback(options: {

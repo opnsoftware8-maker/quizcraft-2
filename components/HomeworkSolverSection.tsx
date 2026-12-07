@@ -22,7 +22,8 @@ import {
   Plus,
 } from "lucide-react";
 import { HOMEWORK_PROMPT_PRESETS, getHomeworkPromptPresets, getRandomPrompt, PromptPreset } from "@/lib/homework-prompts";
-import { getStoredCustomApiKey } from "@/lib/custom-key";
+import { getStoredCustomApiKey, getCustomApiHeaders } from "@/lib/custom-key";
+import { getFirebaseAuthHeaders } from "@/lib/auth-headers";
 import { notifyUserAction } from "@/lib/analytics";
 import { StructuredHomeworkSolution } from "@/types/exam";
 import { HomeworkSolutionView } from "./HomeworkSolutionView";
@@ -166,9 +167,14 @@ export function HomeworkSolverSection({
       notifyUserAction(`ขอคำตอบและวิธีแก้โจทย์ปัญหา: "${problemText.slice(0, 30)}..."`).catch(() => {});
 
       const customApiKey = getStoredCustomApiKey();
+      const authHeaders = await getFirebaseAuthHeaders();
       const res = await fetch("/api/solve-homework", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+          ...getCustomApiHeaders(customApiKey),
+        },
         body: JSON.stringify({
           problemText: problemText.trim(),
           promptInstruction: promptInstruction.trim(),

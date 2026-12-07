@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import type { ChatMessage, ThinkingStage } from "@/components/ChatMessageList";
 import type { ChatMode } from "@/components/Header";
 import { getCustomApiHeaders } from "@/lib/custom-key";
+import { getFirebaseAuthHeaders } from "@/lib/auth-headers";
 import { Language } from "@/lib/i18n";
 import {
   makeSafeFirestoreId,
@@ -212,10 +213,12 @@ export function useChatStream({
       if (!existing || existing.hasAiTitle) return;
 
       try {
+        const authHeaders = await getFirebaseAuthHeaders();
         const res = await fetch("/api/chat-title", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            ...authHeaders,
             ...getCustomApiHeaders(customApiKey),
           },
           body: JSON.stringify({
@@ -478,10 +481,12 @@ export function useChatStream({
       try {
         const currentPersona = activePersonaRef.current;
         const currentEmotions = activeEmotionsRef.current;
+        const authHeaders = await getFirebaseAuthHeaders();
         const response = await fetch("/api/chat-stream", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            ...authHeaders,
             ...getCustomApiHeaders(customApiKey),
           },
           body: JSON.stringify({

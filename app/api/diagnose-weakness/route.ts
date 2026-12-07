@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
+import { generateContentWithMeta, isMissingGeminiKeyError } from "@/lib/gemini";
 import { Type } from "@google/genai";
+import {
+  resolveRequestAuditContext,
+  recordAndNotifyAiUsage,
+} from "@/lib/server-usage-audit";
 
 export async function POST(req: NextRequest) {
   try {
     const { subject, examTitle, scorePercentage, incorrectQuestions = [] } = await req.json();
 
     const customApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
     const weakPointsText = incorrectQuestions
       .map(
@@ -36,7 +41,7 @@ Please return a structured JSON diagnostic report with:
 
 LANGUAGE: Thai.`;
 
-    const response = await generateContentWithFallback({
+    const { response, model, usage } = await generateContentWithMeta({
       contents: prompt,
       apiKey: customApiKey,
       config: {
@@ -71,6 +76,16 @@ LANGUAGE: Thai.`;
           ],
         },
       },
+    });
+
+    await recordAndNotifyAiUsage({
+      context: auditContext,
+      endpoint: "diagnose-weakness",
+      outcome: "success",
+      modelsUsed: [model],
+      usage,
+      detailsNote: `วิเคราะห์จุดอ่อน: ${String(examTitle || subject || "-").slice(0, 80)}`,
+      sendEmail: true,
     });
 
     const parsed = JSON.parse(response.text || "{}");

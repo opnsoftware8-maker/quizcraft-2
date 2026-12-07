@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Type } from "@google/genai";
-import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
+import { generateContentWithMeta, isMissingGeminiKeyError } from "@/lib/gemini";
 import { StudySummaryData } from "@/types/exam";
+import {
+  resolveRequestAuditContext,
+  recordAndNotifyAiUsage,
+} from "@/lib/server-usage-audit";
 
 export async function POST(req: NextRequest) {
   try {
@@ -77,8 +81,9 @@ ${notes.trim()}
 """`;
 
     const customApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
-    const response = await generateContentWithFallback({
+    const { response, model, usage } = await generateContentWithMeta({
       contents: prompt,
       apiKey: customApiKey,
       config: {
@@ -193,6 +198,16 @@ ${notes.trim()}
       const cleaned = text.replace(/^```json\s*/, "").replace(/\s*```$/, "");
       parsed = JSON.parse(cleaned) as StudySummaryData;
     }
+
+    await recordAndNotifyAiUsage({
+      context: auditContext,
+      endpoint: "summarize-notes",
+      outcome: "success",
+      modelsUsed: [model],
+      usage,
+      detailsNote: `สรุปเนื้อหา: "${String(parsed.title || "-").slice(0, 60)}" (โน้ต ${notes.trim().length} ตัวอักษร)`,
+      sendEmail: true,
+    });
 
     return NextResponse.json(parsed);
   } catch (error: any) {

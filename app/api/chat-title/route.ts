@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateContentWithFallback, isMissingGeminiKeyError } from "@/lib/gemini";
+import { generateContentWithMeta, isMissingGeminiKeyError } from "@/lib/gemini";
+import {
+  resolveRequestAuditContext,
+  recordAndNotifyAiUsage,
+} from "@/lib/server-usage-audit";
 
 const EMOJI_STRIP_REGEX =
   /(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)|[\u{1F1E6}-\u{1F1FF}]|[\u2600-\u27BF]\uFE0F?|\d\uFE0F?\u20E3|\uFE0F/gu;
@@ -18,6 +22,7 @@ export async function POST(req: NextRequest) {
     const language = body?.language === "en" ? "en" : "th";
     const customApiKey: string | undefined =
       body?.customApiKey || req.headers.get("x-gemini-api-key") || undefined;
+    const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
     if (!userMessage) {
       return NextResponse.json({ title: "" }, { status: 400 });
@@ -48,7 +53,7 @@ ${userMessage}
 ข้อความตอบกลับแรกของ AI (เพื่อให้เข้าใจบริบทหัวข้อ):
 ${assistantReply}`;
 
-    const response = await generateContentWithFallback({
+    const { response, model, usage } = await generateContentWithMeta({
       contents: prompt,
       apiKey: customApiKey,
       config: {
@@ -62,6 +67,16 @@ ${assistantReply}`;
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, 70);
+
+    await recordAndNotifyAiUsage({
+      context: auditContext,
+      endpoint: "chat-title",
+      outcome: "success",
+      modelsUsed: [model],
+      usage,
+      detailsNote: `สร้างหัวข้อแชท: "${rawTitle || "-"}"`,
+      sendEmail: false,
+    });
 
     return NextResponse.json({ title: rawTitle });
   } catch (err) {

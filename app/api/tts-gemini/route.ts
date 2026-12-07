@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyFirebaseIdToken } from "@/lib/server-firebase-auth";
 import { isVoiceAccessAllowed } from "@/lib/voice-access";
 import {
+  extractUsageMetadata,
   getTtsAiClient,
   isHighDemandError,
   isMissingGeminiKeyError,
@@ -10,6 +11,10 @@ import {
   GeminiVoiceName,
   VALID_GEMINI_VOICES,
 } from "@/lib/voice-storage";
+import {
+  resolveRequestAuditContext,
+  recordAndNotifyAiUsage,
+} from "@/lib/server-usage-audit";
 
 export const dynamic = "force-dynamic";
 
@@ -39,9 +44,21 @@ function buildSpeechStyle(
 
 export async function POST(req: NextRequest) {
   try {
+    const headerCustomKey = req.headers.get("x-gemini-api-key") || undefined;
     const authHeader = req.headers.get("authorization") || "";
     const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader);
     if (!bearerMatch || !bearerMatch[1]?.trim()) {
+      const deniedCtx = await resolveRequestAuditContext(req, headerCustomKey);
+      await recordAndNotifyAiUsage({
+        context: deniedCtx,
+        endpoint: "tts-gemini",
+        outcome: "blocked_401",
+        voiceStats: {
+          httpStatus: 401,
+          denyReason: "Missing Authorization Bearer token",
+        },
+        sendEmail: true,
+      });
       return NextResponse.json(
         { error: "กรุณาเข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาตก่อนใช้งานเสียงพากย์" },
         { status: 401 }
@@ -50,6 +67,17 @@ export async function POST(req: NextRequest) {
 
     const verifiedUser = await verifyFirebaseIdToken(bearerMatch[1]);
     if (!verifiedUser) {
+      const deniedCtx = await resolveRequestAuditContext(req, headerCustomKey);
+      await recordAndNotifyAiUsage({
+        context: deniedCtx,
+        endpoint: "tts-gemini",
+        outcome: "blocked_401",
+        voiceStats: {
+          httpStatus: 401,
+          denyReason: "Invalid or expired Firebase ID token",
+        },
+        sendEmail: true,
+      });
       return NextResponse.json(
         { error: "เซสชันการเข้าสู่ระบบไม่ถูกต้องหรือหมดอายุ กรุณาเข้าสู่ระบบใหม่" },
         { status: 401 }
@@ -57,6 +85,17 @@ export async function POST(req: NextRequest) {
     }
 
     if (!isVoiceAccessAllowed(verifiedUser)) {
+      const deniedCtx = await resolveRequestAuditContext(req, headerCustomKey);
+      await recordAndNotifyAiUsage({
+        context: deniedCtx,
+        endpoint: "tts-gemini",
+        outcome: "blocked_403",
+        voiceStats: {
+          httpStatus: 403,
+          denyReason: `Unauthorized Google account (${verifiedUser.email || verifiedUser.uid})`,
+        },
+        sendEmail: true,
+      });
       return NextResponse.json(
         {
           error:
@@ -106,6 +145,7 @@ export async function POST(req: NextRequest) {
       req.headers.get("x-gemini-api-key") ||
       undefined;
 
+    const auditContext = await resolveRequestAuditContext(req, customApiKey);
     const ttsAi = getTtsAiClient(customApiKey);
 
     let lastError: unknown = null;
@@ -147,6 +187,21 @@ export async function POST(req: NextRequest) {
           const mimeType = audioPart?.inlineData?.mimeType || "audio/wav";
 
           if (audioBase64) {
+            await recordAndNotifyAiUsage({
+              context: auditContext,
+              endpoint: "tts-gemini",
+              outcome: "success",
+              modelsUsed: [model],
+              usage: extractUsageMetadata(response),
+              voiceStats: {
+                voiceName,
+                speakingStyleMode,
+                textChars: text.length,
+                textPreview: text.replace(/\s+/g, " ").slice(0, 120),
+                httpStatus: 200,
+              },
+              sendEmail: true,
+            });
             return NextResponse.json({
               audioBase64,
               mimeType,
@@ -163,6 +218,20 @@ export async function POST(req: NextRequest) {
               msg.includes("api key not valid") ||
               msg.includes("permission_denied")
             ) {
+              await recordAndNotifyAiUsage({
+                context: auditContext,
+                endpoint: "tts-gemini",
+                outcome: "error",
+                modelsUsed: [model],
+                voiceStats: {
+                  voiceName,
+                  speakingStyleMode,
+                  textChars: text.length,
+                  httpStatus: 400,
+                },
+                errorMessage: String((err as Error)?.message || "API key invalid"),
+                sendEmail: true,
+              });
               return NextResponse.json(
                 {
                   error:
@@ -177,6 +246,20 @@ export async function POST(req: NextRequest) {
     }
 
     if (lastError && isHighDemandError(lastError)) {
+      await recordAndNotifyAiUsage({
+        context: auditContext,
+        endpoint: "tts-gemini",
+        outcome: "error",
+        modelsUsed: [...TTS_MODELS],
+        voiceStats: {
+          voiceName,
+          speakingStyleMode,
+          textChars: text.length,
+          httpStatus: 503,
+        },
+        errorMessage: "Model high demand (503/429)",
+        sendEmail: true,
+      });
       return NextResponse.json(
         {
           error:
@@ -187,6 +270,22 @@ export async function POST(req: NextRequest) {
     }
 
     console.error("Gemini TTS failed:", lastError);
+    await recordAndNotifyAiUsage({
+      context: auditContext,
+      endpoint: "tts-gemini",
+      outcome: "error",
+      modelsUsed: [...TTS_MODELS],
+      voiceStats: {
+        voiceName,
+        speakingStyleMode,
+        textChars: text.length,
+        httpStatus: 500,
+      },
+      errorMessage:
+        (lastError as Error)?.message ||
+        "ไม่สามารถสร้างเสียงพากย์ด้วย Gemini ได้ในขณะนี้",
+      sendEmail: true,
+    });
     return NextResponse.json(
       {
         error:
