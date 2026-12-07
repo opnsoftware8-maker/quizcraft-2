@@ -98,6 +98,25 @@ export function getTtsAiClient(customApiKey?: string): GoogleGenAI {
   return defaultTtsAiClient;
 }
 
+export function getCustomOnlyTtsAiClient(customApiKey?: string): GoogleGenAI {
+  const custom = cleanEnvValue(customApiKey);
+  if (!custom) {
+    throw new MissingGeminiKeyError(
+      "การใช้งานระบบพากย์เสียงต้องใช้ Gemini API Key ส่วนตัวของคุณเองเท่านั้น กรุณาเพิ่มคีย์ในเมนู Gemini API Key"
+    );
+  }
+
+  return new GoogleGenAI({
+    apiKey: custom,
+    apiVersion: "v1beta",
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
+}
+
 export const ai = {
   get models() {
     return getAiClient().models;

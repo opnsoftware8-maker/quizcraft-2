@@ -21,13 +21,6 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isVoiceAdmin() {
-      return isVerifiedUser()
-        && request.auth.token.firebase.sign_in_provider == 'google.com'
-        && request.auth.token.email is string
-        && request.auth.token.email.lower() in ['numheng543@gmail.com', 'opnsoftware8@gmail.com'];
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -163,32 +156,10 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Validation blueprint: VoiceAccessGrant
-    function isValidVoiceAccessGrant(data, userId) {
-      return data.keys().hasAll(['uid', 'email', 'displayName', 'enabled', 'grantedByUid', 'grantedByEmail', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'enabled', 'grantedByUid', 'grantedByEmail', 'createdAt', 'updatedAt'])
-        && isValidId(data.uid)
-        && data.uid == userId
-        && data.email is string
-        && data.email.size() >= 3
-        && data.email.size() <= 320
-        && data.displayName is string
-        && data.displayName.size() <= 120
-        && data.enabled is bool
-        && isValidId(data.grantedByUid)
-        && data.grantedByUid == request.auth.uid
-        && data.grantedByEmail is string
-        && data.grantedByEmail.size() >= 3
-        && data.grantedByEmail.size() <= 320
-        && data.grantedByEmail.lower() == request.auth.token.email.lower()
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    // Users collection (owner-private PII; only voice owner admins may look up real Firebase users by email)
+    // Users collection (strictly owner-private PII)
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isVoiceAdmin());
-      allow list: if isVoiceAdmin() && resource.data.uid is string;
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
 
       allow create: if isVerifiedUser()
         && isOwner(userId)
@@ -376,33 +347,6 @@ service cloud.firestore {
             && isValidId(messageId);
         }
       }
-    }
-
-    // Gemini Voice Access Grants (keyed by target Firebase UID, verified against existing /users/{userId})
-    match /voiceAccess/{userId} {
-      allow get: if isValidId(userId) && ((isVerifiedUser() && isOwner(userId)) || isVoiceAdmin());
-      allow list: if isVoiceAdmin() && resource.data.uid is string;
-
-      allow create: if isVoiceAdmin()
-        && isValidId(userId)
-        && isValidVoiceAccessGrant(incoming(), userId)
-        && incoming().enabled == true
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/users/$(userId))
-        && get(/databases/$(database)/documents/users/$(userId)).data.email.lower() == incoming().email.lower();
-
-      allow update: if isVoiceAdmin()
-        && isValidId(userId)
-        && isValidVoiceAccessGrant(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().email == existing().email
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'displayName', 'grantedByUid', 'grantedByEmail', 'updatedAt'])
-        && exists(/databases/$(database)/documents/users/$(userId));
-
-      allow delete: if isVoiceAdmin() && isValidId(userId);
     }
   }
 }

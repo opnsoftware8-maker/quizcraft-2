@@ -2,7 +2,11 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import { auth } from "@/lib/firebase";
-import { getCustomApiHeaders } from "@/lib/custom-key";
+import {
+  getCustomApiHeaders,
+  getStoredCustomApiKey,
+  isValidGeminiApiKeyFormat,
+} from "@/lib/custom-key";
 import {
   DEFAULT_VOICE_SETTINGS,
   GeminiVoiceName,
@@ -273,6 +277,15 @@ export function useVoiceDubbing({
         return { ok: false, reason: "unauthorized" };
       }
 
+      const activeCustomKey =
+        (customApiKey && customApiKey.trim()) || getStoredCustomApiKey() || "";
+      if (!activeCustomKey || !isValidGeminiApiKeyFormat(activeCustomKey)) {
+        setVoiceError(
+          "ระบบพากย์เสียงต้องใช้ Gemini API Key ส่วนตัวของคุณเองเท่านั้น กรุณาเพิ่มคีย์ที่เมนู Gemini API Key ก่อนใช้งาน"
+        );
+        return { ok: false, reason: "custom_key_required" };
+      }
+
       const {
         messageId,
         speechText,
@@ -309,14 +322,14 @@ export function useVoiceDubbing({
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${idToken}`,
-            ...getCustomApiHeaders(customApiKey),
+            ...getCustomApiHeaders(activeCustomKey),
           },
           body: JSON.stringify({
             text: speechText,
             voiceName,
             personaDescription,
             speakingStyleMode,
-            customApiKey: customApiKey || undefined,
+            customApiKey: activeCustomKey,
           }),
           signal: controller.signal,
         });
@@ -451,9 +464,16 @@ export function useVoiceDubbing({
     ]
   );
 
+  const hasCustomKey = Boolean(
+    customApiKey &&
+      customApiKey.trim() &&
+      isValidGeminiApiKeyFormat(customApiKey)
+  );
+
   return {
     settings,
-    isVoiceConfigured: enabled,
+    isVoiceConfigured: enabled && hasCustomKey,
+    needsCustomKey: !hasCustomKey,
     loadingMessageId: enabled ? loadingMessageId : null,
     playingMessageId: enabled ? playingMessageId : null,
     pendingAudio: enabled ? pendingAudio : null,

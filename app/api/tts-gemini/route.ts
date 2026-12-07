@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyFirebaseIdToken } from "@/lib/server-firebase-auth";
-import { checkServerVoiceAccess } from "@/lib/server-voice-access";
+import { isValidGeminiApiKeyFormat } from "@/lib/custom-key";
+import { cleanEnvValue } from "@/lib/resend-mailer";
 import {
   extractUsageMetadata,
-  getTtsAiClient,
+  getCustomOnlyTtsAiClient,
   isHighDemandError,
   isMissingGeminiKeyError,
 } from "@/lib/gemini";
@@ -84,31 +85,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const hasVoiceAccess = await checkServerVoiceAccess(
-      verifiedUser,
-      bearerMatch[1]
-    );
-    if (!hasVoiceAccess) {
-      const deniedCtx = await resolveRequestAuditContext(req, headerCustomKey);
-      await recordAndNotifyAiUsage({
-        context: deniedCtx,
-        endpoint: "tts-gemini",
-        outcome: "blocked_403",
-        voiceStats: {
-          httpStatus: 403,
-          denyReason: `Unauthorized Google account (${verifiedUser.email || verifiedUser.uid})`,
-        },
-        sendEmail: true,
-      });
-      return NextResponse.json(
-        {
-          error:
-            "บัญชี Google นี้ไม่ได้รับสิทธิ์ใช้งานฟีเจอร์พากย์เสียงโดย Gemini",
-        },
-        { status: 403 }
-      );
-    }
-
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") {
       return NextResponse.json(
@@ -144,13 +120,64 @@ export async function POST(req: NextRequest) {
         : "auto";
     const style = buildSpeechStyle(personaDescription, speakingStyleMode);
 
-    const customApiKey: string | undefined =
+    const rawCustomKey =
       (typeof body.customApiKey === "string" && body.customApiKey.trim()) ||
-      req.headers.get("x-gemini-api-key") ||
-      undefined;
+      headerCustomKey ||
+      "";
+    const customApiKey = cleanEnvValue(rawCustomKey);
+
+    if (!customApiKey) {
+      const deniedCtx = await resolveRequestAuditContext(req, undefined);
+      await recordAndNotifyAiUsage({
+        context: deniedCtx,
+        endpoint: "tts-gemini",
+        outcome: "blocked_403",
+        voiceStats: {
+          voiceName,
+          speakingStyleMode,
+          textChars: text.length,
+          httpStatus: 403,
+          denyReason: "Missing custom Gemini API key (custom-key-only mode)",
+        },
+        sendEmail: true,
+      });
+      return NextResponse.json(
+        {
+          error:
+            "การใช้งานระบบพากย์เสียงต้องระบุ Gemini API Key ส่วนตัวของคุณเองเท่านั้น กรุณาเพิ่มคีย์ที่เมนู Gemini API Key ก่อนใช้งาน",
+          code: "CUSTOM_KEY_REQUIRED",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (!isValidGeminiApiKeyFormat(customApiKey)) {
+      const invalidKeyCtx = await resolveRequestAuditContext(req, customApiKey);
+      await recordAndNotifyAiUsage({
+        context: invalidKeyCtx,
+        endpoint: "tts-gemini",
+        outcome: "error",
+        voiceStats: {
+          voiceName,
+          speakingStyleMode,
+          textChars: text.length,
+          httpStatus: 400,
+        },
+        errorMessage: "Invalid custom Gemini API key format",
+        sendEmail: true,
+      });
+      return NextResponse.json(
+        {
+          error:
+            "รูปแบบ Gemini API Key ส่วนตัวไม่ถูกต้อง กรุณาตรวจสอบหรือแก้ไขคีย์ของคุณในเมนู Gemini API Key",
+          code: "INVALID_CUSTOM_KEY",
+        },
+        { status: 400 }
+      );
+    }
 
     const auditContext = await resolveRequestAuditContext(req, customApiKey);
-    const ttsAi = getTtsAiClient(customApiKey);
+    const ttsAi = getCustomOnlyTtsAiClient(customApiKey);
 
     let lastError: unknown = null;
     const retryDelays = [0, 800];
