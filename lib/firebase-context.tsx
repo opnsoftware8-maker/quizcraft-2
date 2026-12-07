@@ -51,7 +51,10 @@ const FirebaseContext = createContext<FirebaseContextValue>({
 });
 
 function sanitizeProfilePayload(user: User, lang: "en" | "th") {
-  const email = (user.email || `${user.uid}@users.local`).trim().slice(0, 320);
+  const email = (user.email || `${user.uid}@users.local`)
+    .trim()
+    .toLowerCase()
+    .slice(0, 320);
   const displayName = (user.displayName || "").trim().slice(0, 120);
   const photoURL = (user.photoURL || "").trim().slice(0, 1000);
   const preferredLanguage = lang === "en" ? "en" : "th";

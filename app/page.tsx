@@ -19,7 +19,14 @@ import { type ChatUploadedFile, MAX_CHAT_FILES } from "@/lib/chat-files";
 import { tableToTsv } from "@/lib/structured-table";
 import { useLanguage } from "@/lib/language-context";
 import { useFirebase } from "@/lib/firebase-context";
-import { isVoiceAccessAllowed } from "@/lib/voice-access";
+import { isVoiceOwnerAdmin } from "@/lib/voice-access";
+import {
+  subscribeMyVoiceAccess,
+  subscribeVoiceAccessGrants,
+  grantVoiceAccessByEmail,
+  revokeVoiceAccessByUid,
+  type VoiceAccessGrantRecord,
+} from "@/lib/firestore-voice-access";
 import { retryDynamicImport } from "@/lib/chunk-recovery";
 import { notifyPageVisit } from "@/lib/analytics";
 
@@ -83,8 +90,15 @@ function formatMessageForStudio(msg: ChatMessage): string {
 
 function ChatWorkspace({ userId }: { userId: string }) {
   const { language } = useLanguage();
-  const { user } = useFirebase();
-  const canUseVoice = isVoiceAccessAllowed(user);
+  const { user, authReady } = useFirebase();
+  const isVoiceAdmin = isVoiceOwnerAdmin(user);
+  const [hasDynamicVoiceGrant, setHasDynamicVoiceGrant] =
+    useState<boolean>(false);
+  const [grantedVoiceUsers, setGrantedVoiceUsers] = useState<
+    VoiceAccessGrantRecord[]
+  >([]);
+  const canUseVoice =
+    isVoiceAdmin || (Boolean(user?.uid) && hasDynamicVoiceGrant);
   const core = useOpenSolverCore();
   const personaState = usePersonas(userId, {
     customApiKey: core.customApiKey,
@@ -143,6 +157,34 @@ function ChatWorkspace({ userId }: { userId: string }) {
     useState<boolean>(false);
   const [isFeedbackOpen, setIsFeedbackOpen] = useState<boolean>(false);
   const [isVoiceSettingsOpen, setIsVoiceSettingsOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!authReady || !user?.uid || isVoiceAdmin) {
+      return;
+    }
+    return subscribeMyVoiceAccess(user, setHasDynamicVoiceGrant);
+  }, [authReady, user, isVoiceAdmin]);
+
+  useEffect(() => {
+    if (!authReady || !isVoiceAdmin || !isVoiceSettingsOpen || !user?.uid) {
+      return;
+    }
+    return subscribeVoiceAccessGrants(user, setGrantedVoiceUsers);
+  }, [authReady, isVoiceAdmin, isVoiceSettingsOpen, user]);
+
+  const handleGrantVoiceEmail = useCallback(
+    async (email: string) => {
+      return grantVoiceAccessByEmail(email, user);
+    },
+    [user]
+  );
+
+  const handleRevokeVoiceAccess = useCallback(
+    async (targetUid: string) => {
+      return revokeVoiceAccessByUid(targetUid, user);
+    },
+    [user]
+  );
 
   const voice = useVoiceDubbing({
     enabled: canUseVoice,
@@ -531,6 +573,10 @@ function ChatWorkspace({ userId }: { userId: string }) {
           onTestVoice={voice.testVoice}
           onPlayPendingAudio={voice.playPendingAudio}
           onStopPlayback={voice.stopPlayback}
+          isVoiceAdmin={isVoiceAdmin}
+          grantedVoiceUsers={grantedVoiceUsers}
+          onGrantVoiceEmail={handleGrantVoiceEmail}
+          onRevokeVoiceAccess={handleRevokeVoiceAccess}
         />
       )}
     </div>

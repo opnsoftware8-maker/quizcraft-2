@@ -340,6 +340,66 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "VoiceAccessGrant": {
+      "title": "VoiceAccessGrant",
+      "description": "Per-user Gemini voice dubbing access grant managed strictly by the two voice owner admins.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target Firebase Auth UID matching the document ID and an existing /users/{uid} profile."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 320,
+          "description": "Verified email matching the target user's Firebase profile."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name snapshot of the unlocked user."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether Gemini voice dubbing is currently unlocked for this user."
+        },
+        "grantedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who granted or updated this access."
+        },
+        "grantedByEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 320,
+          "description": "Admin email who granted this access."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when voice access was granted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest voice access change."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "enabled",
+        "grantedByUid",
+        "grantedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -366,6 +426,10 @@
     "/users/{userId}/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessageDoc" },
       "description": "Messages belonging to a user's chat session."
+    },
+    "/voiceAccess/{userId}": {
+      "schema": { "$ref": "#/entities/VoiceAccessGrant" },
+      "description": "Gemini voice dubbing access grants keyed by target user UID; writable only by voice owner admins for verified Firebase users."
     }
   }
 }

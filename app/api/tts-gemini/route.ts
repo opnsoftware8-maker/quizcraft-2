@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyFirebaseIdToken } from "@/lib/server-firebase-auth";
-import { isVoiceAccessAllowed } from "@/lib/voice-access";
+import { checkServerVoiceAccess } from "@/lib/server-voice-access";
 import {
   extractUsageMetadata,
   getTtsAiClient,
@@ -84,7 +84,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!isVoiceAccessAllowed(verifiedUser)) {
+    const hasVoiceAccess = await checkServerVoiceAccess(
+      verifiedUser,
+      bearerMatch[1]
+    );
+    if (!hasVoiceAccess) {
       const deniedCtx = await resolveRequestAuditContext(req, headerCustomKey);
       await recordAndNotifyAiUsage({
         context: deniedCtx,

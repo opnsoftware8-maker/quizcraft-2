@@ -12,15 +12,10 @@ export interface VoiceAccessUserLike {
   providerData?: Array<{ providerId?: string | null }> | null;
 }
 
-export function isVoiceAccessAllowed(
+export function isValidGoogleVoiceCandidate(
   user: VoiceAccessUserLike | null | undefined
 ): boolean {
   if (!user?.email) return false;
-
-  const normalizedEmail = user.email.trim().toLowerCase();
-  if (!ALLOWED_VOICE_EMAIL_SET.has(normalizedEmail)) {
-    return false;
-  }
 
   if (user.emailVerified === false) {
     return false;
@@ -42,4 +37,21 @@ export function isVoiceAccessAllowed(
   }
 
   return true;
+}
+
+export function isVoiceAccessAllowed(
+  user: VoiceAccessUserLike | null | undefined
+): boolean {
+  if (!isValidGoogleVoiceCandidate(user) || !user?.email) {
+    return false;
+  }
+
+  const normalizedEmail = user.email.trim().toLowerCase();
+  return ALLOWED_VOICE_EMAIL_SET.has(normalizedEmail);
+}
+
+export function isVoiceOwnerAdmin(
+  user: VoiceAccessUserLike | null | undefined
+): boolean {
+  return isVoiceAccessAllowed(user);
 }
