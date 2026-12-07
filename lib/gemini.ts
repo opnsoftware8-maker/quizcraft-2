@@ -1,5 +1,6 @@
 import { GoogleGenAI, GenerateContentResponse } from "@google/genai";
 import type { TokenUsageMetrics } from "@/lib/server-usage-audit";
+import { cleanEnvValue } from "@/lib/resend-mailer";
 
 let defaultAiClient: GoogleGenAI | null = null;
 let defaultTtsAiClient: GoogleGenAI | null = null;
@@ -26,19 +27,22 @@ export function isMissingGeminiKeyError(error: unknown): boolean {
 }
 
 export function hasGeminiApiKey(customApiKey?: string): boolean {
-  return Boolean(customApiKey?.trim() || process.env.GEMINI_API_KEY?.trim());
+  return Boolean(
+    cleanEnvValue(customApiKey) || cleanEnvValue(process.env.GEMINI_API_KEY)
+  );
 }
 
 export function getAiClient(customApiKey?: string): GoogleGenAI {
-  const key = customApiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
+  const custom = cleanEnvValue(customApiKey);
+  const key = custom || cleanEnvValue(process.env.GEMINI_API_KEY);
   if (!key) {
     throw new MissingGeminiKeyError();
   }
 
   // If a custom key is provided, create a client for that specific request
-  if (customApiKey && customApiKey.trim()) {
+  if (custom) {
     return new GoogleGenAI({
-      apiKey: customApiKey.trim(),
+      apiKey: custom,
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
@@ -62,14 +66,15 @@ export function getAiClient(customApiKey?: string): GoogleGenAI {
 }
 
 export function getTtsAiClient(customApiKey?: string): GoogleGenAI {
-  const key = customApiKey?.trim() || process.env.GEMINI_API_KEY?.trim();
+  const custom = cleanEnvValue(customApiKey);
+  const key = custom || cleanEnvValue(process.env.GEMINI_API_KEY);
   if (!key) {
     throw new MissingGeminiKeyError();
   }
 
-  if (customApiKey && customApiKey.trim()) {
+  if (custom) {
     return new GoogleGenAI({
-      apiKey: customApiKey.trim(),
+      apiKey: custom,
       apiVersion: "v1beta",
       httpOptions: {
         headers: {

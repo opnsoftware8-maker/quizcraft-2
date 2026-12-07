@@ -1,4 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  cleanEnvValue,
+  getLastResendAttempt,
+  resolveNotificationConfig,
+  sendResendEmailWithRetry,
+  sendWebhookSafe,
+} from "@/lib/resend-mailer";
+
+const ALLOWED_EVENT_TYPES = new Set([
+  "visit",
+  "name_registered",
+  "summary_started",
+  "exam_started",
+  "feedback",
+  "test",
+] as const);
 
 // Keep recent notification logs in memory so admin can view them on the dashboard
 interface NotificationRecord {
@@ -88,64 +104,19 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
-// Send email using Resend HTTP API (No heavy SDK required, 100% compatible with Vercel Edge/Serverless)
-async function sendEmailViaResend(
-  apiKey: string,
-  toEmail: string,
-  subject: string,
-  htmlContent: string
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey.trim()}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: "QuizCraft Alert <onboarding@resend.dev>",
-        to: [toEmail.trim()],
-        subject: subject,
-        html: htmlContent,
-      }),
-    });
-
-    if (!res.ok) {
-      const errBody = await res.text();
-      return { success: false, error: `Resend API Error: ${res.status} - ${errBody}` };
-    }
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message || "Failed to call Resend" };
-  }
-}
-
-// Send webhook push notification (Discord / Telegram / Slack)
-async function sendWebhookNotification(webhookUrl: string, message: string) {
-  try {
-    await fetch(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        content: message,
-        text: message, // for Slack/Telegram compatibility
-      }),
-    });
-  } catch (err) {
-    console.warn("Webhook delivery error:", err);
-  }
-}
-
 export async function GET() {
   const logs = getNotificationLogs();
-  const targetEmail = process.env.NOTIFICATION_EMAIL || "numheng543@gmail.com";
-  const hasResendKey = Boolean(process.env.RESEND_API_KEY && process.env.RESEND_API_KEY.trim() !== "");
-  const hasWebhook = Boolean(process.env.NOTIFICATION_WEBHOOK_URL && process.env.NOTIFICATION_WEBHOOK_URL.trim() !== "");
+  const cfg = resolveNotificationConfig();
+  const hasGeminiKey = Boolean(cleanEnvValue(process.env.GEMINI_API_KEY));
 
   return NextResponse.json({
-    configuredEmail: targetEmail,
-    hasResendKey,
-    hasWebhook,
+    configuredEmail: cfg.primaryRecipient,
+    recipientCount: cfg.recipients.length,
+    usingCustomFromDomain: Boolean(cfg.customFromEmail),
+    hasResendKey: Boolean(cfg.resendApiKey),
+    hasGeminiKey,
+    hasWebhook: Boolean(cfg.webhookUrl),
+    lastResendAttempt: getLastResendAttempt(),
     recentLogs: logs.slice(0, 30),
     totalLogged: logs.length,
   });
@@ -153,16 +124,36 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const {
-      eventType = "visit",
-      userName = "",
-      visitorId = "",
-      referrer = "",
-      actionDetails = "เปิดเข้าชมหน้าแรก",
-      feedbackMessage = "",
-      isTest = false,
-    } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "รูปแบบคำขอไม่ถูกต้อง" },
+        { status: 400 }
+      );
+    }
+
+    const rawEventType =
+      typeof body.eventType === "string" ? body.eventType.trim() : "visit";
+    const eventType: NotificationRecord["eventType"] = ALLOWED_EVENT_TYPES.has(
+      rawEventType as NotificationRecord["eventType"]
+    )
+      ? (rawEventType as NotificationRecord["eventType"])
+      : "visit";
+    const userName =
+      typeof body.userName === "string" ? body.userName.slice(0, 120) : "";
+    const visitorId =
+      typeof body.visitorId === "string"
+        ? body.visitorId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)
+        : "";
+    const referrer =
+      typeof body.referrer === "string" ? body.referrer.slice(0, 300) : "";
+    const actionDetails =
+      typeof body.actionDetails === "string" && body.actionDetails.trim()
+        ? body.actionDetails.trim().slice(0, 240)
+        : "เปิดเข้าชมหน้าแรก";
+    const feedbackMessage =
+      typeof body.feedbackMessage === "string" ? body.feedbackMessage : "";
+    const isTest = body.isTest === true;
 
     if (eventType === "feedback") {
       if (typeof feedbackMessage !== "string" || !feedbackMessage.trim()) {
@@ -212,9 +203,10 @@ export async function POST(req: NextRequest) {
       const shortId = String(visitorId || "").slice(-5).toUpperCase();
       displayName = `ผู้เข้าชมเครื่อง [${detectedDevice}] ${shortId ? `#${shortId}` : ""}`.trim();
     }
-    const targetEmail = process.env.NOTIFICATION_EMAIL || "numheng543@gmail.com";
-    const resendApiKey = process.env.RESEND_API_KEY || "";
-    const webhookUrl = process.env.NOTIFICATION_WEBHOOK_URL || "";
+    const cfg = resolveNotificationConfig();
+    const targetEmail = cfg.primaryRecipient;
+    const resendApiKey = cfg.resendApiKey;
+    const webhookUrl = cfg.webhookUrl;
 
     const safeDisplayName = escapeHtml(displayName);
     const safeActionDetails = escapeHtml(String(actionDetails || ""));
@@ -331,10 +323,15 @@ export async function POST(req: NextRequest) {
 
     // Send real email if Resend key is provided
     if (resendApiKey) {
-      const emailResult = await sendEmailViaResend(resendApiKey, targetEmail, subject, htmlEmail);
+      const emailResult = await sendResendEmailWithRetry({
+        channel: "notify",
+        displayName: "QuizCraft Alert",
+        subject,
+        html: htmlEmail,
+      });
       if (emailResult.success) {
         emailSent = true;
-        deliveryStatus = `ส่งอีเมลสำเร็จไปยัง ${targetEmail}`;
+        deliveryStatus = `ส่งอีเมลสำเร็จไปยัง ${cfg.recipients.join(", ")}`;
       } else {
         deliveryStatus = `ส่งอีเมลไม่สำเร็จ: ${emailResult.error}`;
       }
@@ -342,13 +339,13 @@ export async function POST(req: NextRequest) {
       deliveryStatus = `บันทึกข้อมูลแล้ว (เพิ่ม RESEND_API_KEY ใน Vercel เพื่อส่งตรงเข้ากล่องจดหมาย)`;
     }
 
-    // If webhook is provided, also send push message
+    // If webhook is provided, await push message before serverless exits
     if (webhookUrl) {
       const webhookMsg =
         eventType === "feedback"
           ? `💬 **QuizCraft Feedback** จาก ${displayName}: "${trimmedFeedback}" (${thaiFormattedTime})`
           : `🔔 **QuizCraft Alert:** ${displayName} — ${actionDetails} (${detectedDevice} / ${detectedSource}) เวลา ${thaiFormattedTime}`;
-      sendWebhookNotification(webhookUrl, webhookMsg);
+      await sendWebhookSafe(webhookUrl, webhookMsg);
     }
 
     // Save to in-memory notification records

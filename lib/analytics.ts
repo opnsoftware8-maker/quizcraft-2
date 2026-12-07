@@ -27,6 +27,38 @@ export function getOrCreateVisitorId(): string {
   }
 }
 
+const VISIT_NOTIFIED_SESSION_KEY = "quizcraft_visit_notified_v1";
+
+export async function notifyPageVisit(userLabel?: string): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    if (window.sessionStorage.getItem(VISIT_NOTIFIED_SESSION_KEY) === "1") {
+      return;
+    }
+    window.sessionStorage.setItem(VISIT_NOTIFIED_SESSION_KEY, "1");
+
+    const visitorId = getOrCreateVisitorId();
+    const userName = (userLabel || getStoredUserName() || "").trim();
+    const referrer = document.referrer || "";
+
+    await fetch("/api/notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        eventType: "visit",
+        userName,
+        visitorId,
+        referrer,
+        actionDetails: userName
+          ? `เปิดเข้าใช้งานเว็บ QuizCraft (${userName})`
+          : "เปิดเข้าชมหน้าแรก QuizCraft",
+      }),
+    });
+  } catch {
+    // Silent background notification
+  }
+}
+
 export async function notifyUserAction(actionDetails: string, customName?: string): Promise<any> {
   if (typeof window === "undefined") return null;
   try {

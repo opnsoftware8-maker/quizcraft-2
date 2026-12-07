@@ -7,9 +7,13 @@ import {
   VerifiedFirebaseUser,
 } from "@/lib/server-firebase-auth";
 import { ALLOWED_VOICE_EMAILS } from "@/lib/voice-access";
+import {
+  resolveNotificationConfig,
+  sendResendEmailWithRetry,
+  sendWebhookSafe,
+} from "@/lib/resend-mailer";
 
 const AUDIT_STORE_FILE = path.join("/tmp", "quizcraft_ai_usage_audit_v1.json");
-const OWNER_AUDIT_EMAIL = "numheng543@gmail.com";
 const OWNER_EMAIL_SET = new Set<string>(ALLOWED_VOICE_EMAILS);
 const MAX_STORED_DAYS = 14;
 const MAX_RECENT_EVENTS = 40;
@@ -167,8 +171,6 @@ declare global {
   var __quizcraftUsageAuditStore: AuditStore | undefined;
   var __quizcraftUsageAuditLock: Promise<void> | undefined;
   var __quizcraftRateWindow: Record<string, number[]> | undefined;
-  var __quizcraftEmailQueue: Promise<void> | undefined;
-  var __quizcraftLastEmailSentAt: number | undefined;
 }
 
 function createEmptyBucket(): CounterBucket {
@@ -720,12 +722,7 @@ function formatNum(n: number): string {
 }
 
 function getRecipientEmails(): string[] {
-  const recipients = new Set<string>([OWNER_AUDIT_EMAIL]);
-  const envEmail = process.env.NOTIFICATION_EMAIL?.trim();
-  if (envEmail && envEmail.includes("@")) {
-    recipients.add(envEmail);
-  }
-  return Array.from(recipients);
+  return resolveNotificationConfig().recipients;
 }
 
 async function sendEmailSerialized(
@@ -733,70 +730,23 @@ async function sendEmailSerialized(
   htmlContent: string,
   webhookText?: string
 ): Promise<void> {
-  const resendApiKey = process.env.RESEND_API_KEY?.trim() || "";
-  const webhookUrl = process.env.NOTIFICATION_WEBHOOK_URL?.trim() || "";
-  const recipients = getRecipientEmails();
-
-  if (!resendApiKey && !webhookUrl) {
+  const cfg = resolveNotificationConfig();
+  if (!cfg.resendApiKey && !cfg.webhookUrl) {
     return;
   }
 
-  const prevQueue = globalThis.__quizcraftEmailQueue || Promise.resolve();
-  const task = prevQueue
-    .catch(() => {})
-    .then(async () => {
-      const minSpacingMs = 560;
-      const lastAt = globalThis.__quizcraftLastEmailSentAt || 0;
-      const elapsed = Date.now() - lastAt;
-      if (elapsed < minSpacingMs) {
-        await new Promise((r) => setTimeout(r, minSpacingMs - elapsed));
-      }
-
-      if (resendApiKey) {
-        try {
-          const res = await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${resendApiKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              from: "QuizCraft Audit <onboarding@resend.dev>",
-              to: recipients,
-              subject,
-              html: htmlContent,
-            }),
-            signal: AbortSignal.timeout(4500),
-          });
-          globalThis.__quizcraftLastEmailSentAt = Date.now();
-          if (!res.ok) {
-            const errTxt = await res.text().catch(() => "");
-            console.warn("Audit email Resend error:", res.status, errTxt);
-          }
-        } catch (err) {
-          console.warn("Audit email Resend dispatch failed:", err);
-        }
-      }
-
-      if (webhookUrl && webhookText) {
-        try {
-          await fetch(webhookUrl, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              content: webhookText,
-              text: webhookText,
-            }),
-            signal: AbortSignal.timeout(3500),
-          });
-        } catch {
-          // Ignore webhook error silently
-        }
-      }
+  if (cfg.resendApiKey) {
+    await sendResendEmailWithRetry({
+      channel: "audit",
+      displayName: "QuizCraft Audit",
+      subject,
+      html: htmlContent,
     });
+  }
 
-  globalThis.__quizcraftEmailQueue = task;
-  await task;
+  if (cfg.webhookUrl && webhookText) {
+    await sendWebhookSafe(cfg.webhookUrl, webhookText);
+  }
 }
 
 function buildAuditEmail(args: {
@@ -1257,7 +1207,7 @@ function buildAuditEmail(args: {
       </div>
 
       <div style="background:#f1f5f9; padding:12px 24px; font-size:11px; color:#64748b; text-align:center;">
-        ส่งอัตโนมัติแบบซ่อนพื้นหลังถึง ${escapeHtml(OWNER_AUDIT_EMAIL)} • บันทึกสะสมในเซิร์ฟเวอร์ (ไม่เก็บหรือส่งค่า API Key จริง)
+        ส่งอัตโนมัติแบบซ่อนพื้นหลังถึง ${escapeHtml(getRecipientEmails().join(", "))} • บันทึกสะสมในเซิร์ฟเวอร์ (ไม่เก็บหรือส่งค่า API Key จริง)
       </div>
     </div>
   `;

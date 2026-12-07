@@ -21,6 +21,7 @@ import { useLanguage } from "@/lib/language-context";
 import { useFirebase } from "@/lib/firebase-context";
 import { isVoiceAccessAllowed } from "@/lib/voice-access";
 import { retryDynamicImport } from "@/lib/chunk-recovery";
+import { notifyPageVisit } from "@/lib/analytics";
 
 const LearningStudio = dynamic(
   () =>
@@ -538,6 +539,14 @@ function ChatWorkspace({ userId }: { userId: string }) {
 
 export default function Home() {
   const { user, authReady } = useFirebase();
+  const visitSentRef = useRef(false);
+  const userVisitLabel = user?.displayName || user?.email || "";
+
+  useEffect(() => {
+    if (!authReady || visitSentRef.current) return;
+    visitSentRef.current = true;
+    void notifyPageVisit(userVisitLabel || undefined);
+  }, [authReady, userVisitLabel]);
 
   if (!authReady) {
     return (
