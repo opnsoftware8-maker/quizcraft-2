@@ -236,42 +236,6 @@ export function mistakeReviewToPlainText(review: MistakeReviewData): string {
   return lines.join("\n\n");
 }
 
-const DOUBLE_BRACKET_EMOTION_LINE_REGEX =
-  /(^|\n)[ \t]*\[\[\s*(?:EMOTION|EMOTE|EMOTICON)(?:\s*:[^\]\n]{0,120})?\s*\]\][ \t]*(?:\r?\n)?/gi;
-const DOUBLE_BRACKET_EMOTION_INLINE_REGEX =
-  /[ \t]*\[\[\s*(?:EMOTION|EMOTE|EMOTICON)(?:\s*:[^\]\n]{0,120})?\s*\]\][ \t]*/gi;
-const SINGLE_BRACKET_EMOTION_LINE_REGEX =
-  /(^|\n)[ \t]*\[\s*(?:EMOTION|EMOTE|EMOTICON)(?:\s*:[^\]\n]{0,80})?\s*\][ \t]*(?:\r?\n|$)/gi;
-
-/**
- * Strips any leaked emotion/emote control tags (such as `[[Emote]]`, `[[EMOTION:Happy]]`,
- * `[[EMOTE:...]]`) outside fenced code blocks while preserving surrounding spacing cleanly.
- */
-export function stripLeakedEmotionTags(rawText: string): string {
-  if (!rawText) return "";
-  if (!/\[(?:EMOT|\s*\[?\s*EMOT)/i.test(rawText)) {
-    return rawText;
-  }
-
-  const segments = rawText.split(/(```[\s\S]*?```)/g);
-  return segments
-    .map((segment, idx) => {
-      if (idx % 2 === 1) return segment;
-      let cleaned = segment.replace(DOUBLE_BRACKET_EMOTION_LINE_REGEX, "$1");
-      cleaned = cleaned.replace(
-        DOUBLE_BRACKET_EMOTION_INLINE_REGEX,
-        (match, offset, source) => {
-          const prev = offset > 0 ? source[offset - 1] : "";
-          const next = source[offset + match.length] || "";
-          return prev && next && prev !== "\n" && next !== "\n" ? " " : "";
-        }
-      );
-      cleaned = cleaned.replace(SINGLE_BRACKET_EMOTION_LINE_REGEX, "$1");
-      return cleaned;
-    })
-    .join("");
-}
-
 const TOOL_NARRATION_LINE_REGEX =
   /^[^\n]*(?:เรียกใช้\s*(?:เครื่องมือ\s*)?(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)|(?:calling|invoking|using)\s+(?:tool\s+)?(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)|call:\s*(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)|`(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)`)[^\n]*$/gim;
 
@@ -772,9 +736,7 @@ export function extractLeakedToolPayloadsFromText(
   }
   working = removeSpans(working, braceSpans);
 
-  const cleaned = stripLeakedEmotionTags(working)
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  const cleaned = working.replace(/\n{3,}/g, "\n\n").trim();
 
   return { cleanText: cleaned, tables, mistakeReviews, canvases };
 }

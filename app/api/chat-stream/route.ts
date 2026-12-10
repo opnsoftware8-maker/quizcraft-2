@@ -20,7 +20,6 @@ import { normalizeMathCanvasToolArgs } from "@/lib/math-canvas";
 import {
   extractLeakedToolPayloadsFromText,
   normalizeMistakeReviewToolArgs,
-  stripLeakedEmotionTags,
   tryConvertTableToMistakeReview,
 } from "@/lib/mistake-review";
 import {
@@ -857,7 +856,7 @@ export async function POST(req: NextRequest) {
       role: m.role === "assistant" ? "model" : "user",
       parts:
         m.role === "assistant"
-          ? [{ text: stripLeakedEmotionTags(m.content) || m.content }]
+          ? [{ text: m.content }]
           : buildUserParts(m),
     }));
 
@@ -1019,14 +1018,14 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
         ? language === "en"
           ? `\n\nAI EMOTION EXPRESSION SYSTEM (REQUIRED FOR THIS RESPONSE):
 - Available emotion options configured by the user: [${emotionListText}]
-- At the VERY START of your text response (once only, on the very first line before any visible text—or on line 1 of your reply after calling any tools), select the single emotion from that list that best matches the feeling and tone of your response, and output ONLY: [[EMOTION:<exact emotion name from the list>]] followed by a newline, then immediately continue writing your answer.
+- At the VERY START of your response (before any other text), select the single emotion from that list that best matches the feeling and tone of your response, and output ONLY: [[EMOTION:<exact emotion name from the list>]] followed by a newline, then immediately continue writing your answer.
 - Example: [[EMOTION:${validEmotions[0].label}]]
-- STRICT RULE: NEVER output [[Emote]], [[EMOTE]], [[Emotion]], or empty brackets; NEVER repeat the [[EMOTION:...]] tag after tool calls or in the middle/end of your response; NEVER explain or mention the tag in your visible answer.`
+- Embody that chosen emotion naturally through your wording, tone, and attitude while answering accurately. Never explain, repeat, or mention the [[EMOTION:...]] tag in your visible answer.`
           : `\n\nระบบการแสดงอารมณ์ของเอไอ (ต้องระบุในคำตอบนี้):
 - รายการอารมณ์ที่ผู้ใช้กำหนดไว้: [${emotionListText}]
-- ที่บรรทัดแรกสุดของข้อความตอบกลับ (เพียง 1 ครั้งเท่านั้น ก่อนข้อความใดๆ ทั้งสิ้น หรือบรรทัดแรกของคำอธิบายหลังเรียกใช้เครื่องมือเสร็จ) ให้เลือก 1 อารมณ์จากรายการด้านบนที่สอดคล้องกับความรู้สึกและน้ำเสียงของคำตอบนี้มากที่สุด แล้วพิมพ์เฉพาะรูปแบบ [[EMOTION:<ชื่ออารมณ์ตามรายการเป๊ะๆ>]] ตามด้วยการขึ้นบรรทัดใหม่ จากนั้นจึงพิมพ์คำตอบตามปกติทันที
+- ที่บรรทัดแรกสุดของคำตอบ (ก่อนข้อความใดๆ ทั้งสิ้น) ให้เลือก 1 อารมณ์จากรายการด้านบนที่สอดคล้องกับความรู้สึกและน้ำเสียงของคำตอบนี้มากที่สุด แล้วพิมพ์เฉพาะรูปแบบ [[EMOTION:<ชื่ออารมณ์ตามรายการเป๊ะๆ>]] ตามด้วยการขึ้นบรรทัดใหม่ จากนั้นจึงพิมพ์คำตอบตามปกติทันที
 - ตัวอย่าง: [[EMOTION:${validEmotions[0].label}]]
-- กฎเหล็กเด็ดขาด: ห้ามพิมพ์คำว่า [[Emote]], [[EMOTE]], [[Emotion]] หรือแท็กเปล่าออกมาเด็ดขาด ห้ามใส่แท็ก [[EMOTION:...]] ซ้ำหลังเรียกใช้เครื่องมือ หรือกลาง/ท้ายคำตอบ และห้ามอธิบายหรือเอ่ยถึงแท็กนี้ในเนื้อหาคำตอบเด็ดขาด`
+- แสดงอารมณ์ที่เลือกนั้นออกมาอย่างเป็นธรรมชาติผ่านน้ำเสียงและถ้อยคำในการตอบ ห้ามอธิบายหรือเอ่ยถึงแท็ก [[EMOTION:...]] ในเนื้อหาคำตอบเด็ดขาด`
         : "";
 
     const systemInstruction = `${baseInstruction}${modeDirective}${personaDirective}${emotionDirective}`;
@@ -1104,11 +1103,8 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
           const currentContents: any[] = [...initialContents];
           const MAX_TOOL_ROUNDS = 3;
           let pinnedModel: string | null = null;
-          let emotionCaptured = validEmotions.length === 0;
-          let tagScanBuf = "";
-          let stripLeadingNewlineAfterTag = false;
-          let atLineStart = true;
-          let lastEmittedWasWhitespace = true;
+          let emotionResolved = validEmotions.length === 0;
+          let emotionPrefixBuffer = "";
 
           const matchEmotionOption = (rawLabel: string): IncomingEmotionOption | null => {
             const clean = rawLabel.replace(/\s+/g, " ").trim();
@@ -1222,15 +1218,8 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               return true;
             }
 
-            // If it was an explicit pseudo-call (e.g. [[call:calculate_math(...)]] or tool({ ... })), suppress raw code leak
-            if (
-              /\[\[\s*call:\s*|\bcall:\s*(?:render_math_canvas|render_data_table|render_mistake_review|calculate_math)\s*\(/i.test(
-                rawBlock
-              ) ||
-              /(?:render_math_canvas|render_data_table|render_mistake_review|calculate_math)\s*\(\s*(?:\{|["']?[a-zA-Z_][a-zA-Z0-9_]*["']?\s*[:=])/i.test(
-                rawBlock
-              )
-            ) {
+            // If it was an explicit pseudo-call for calculate_math, suppress raw code leak
+            if (CALL_START_REGEX.test(rawBlock)) {
               if (prefixForFallback) skipNextClosingFence = true;
               return true;
             }
@@ -1502,7 +1491,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
 
             if (
               TOOL_NARRATION_REGEX.test(trimmed) ||
-              /^\s*(?:[-*•]\s*)?`?(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)`?\s*:?\s*$/i.test(
+              /(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)/i.test(
                 trimmed
               )
             ) {
@@ -1573,10 +1562,6 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               if (capturingJson) {
                 finalizeCapturedJson();
               }
-              if (pendingFenceLine) {
-                rawEmitTextChunk(pendingFenceLine);
-                pendingFenceLine = "";
-              }
               if (leftover) {
                 if (!emitExtractedPayloads(leftover)) {
                   rawEmitTextChunk(leftover);
@@ -1585,49 +1570,45 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
             }
           };
 
-          const forwardToEmitChunk = (chunk: string) => {
-            if (!chunk) return;
-            atLineStart = chunk.endsWith("\n");
-            lastEmittedWasWhitespace = /[\s\n\r]$/.test(chunk);
-            emitTextChunk(chunk);
-          };
-
-          const EMOTION_TAG_KEYWORDS = ["EMOTION", "EMOTE", "EMOTICON"];
-          const couldBeEmotionTagPrefix = (buf: string): boolean => {
-            if (!buf.startsWith("[")) return false;
-            if (buf === "[" || buf === "[[") return true;
-            const isDouble = buf.startsWith("[[");
-            const after = buf.slice(isDouble ? 2 : 1).replace(/^[ \t]+/, "").toUpperCase();
-            if (!after) return true;
-            for (const kw of EMOTION_TAG_KEYWORDS) {
-              if (kw.startsWith(after)) return true;
-              if (after.startsWith(kw)) {
-                if (after.length === kw.length) return true;
-                const nextChar = after[kw.length];
-                if (nextChar === ":" || nextChar === "]" || nextChar === " " || nextChar === "\t") {
-                  return true;
-                }
-              }
+          const processOutgoingText = (incoming: string) => {
+            if (!incoming) return;
+            if (emotionResolved) {
+              emitTextChunk(incoming);
+              return;
             }
-            return false;
-          };
 
-          const tryHandleEmotionTagCandidate = (
-            candidate: string,
-            isDouble: boolean
-          ): string | null => {
-            const match = isDouble
-              ? /^\[\[\s*(?:EMOTION|EMOTE|EMOTICON)(?:\s*:([^\]\n]*))?\s*\]\]$/i.exec(
-                  candidate
-                )
-              : /^\[\s*(?:EMOTION|EMOTE|EMOTICON)(?:\s*:([^\]\n]*))?\s*\]$/i.exec(
-                  candidate
-                );
-            if (!match) return null;
-            if (!emotionCaptured && match[1]) {
-              const matched = matchEmotionOption(match[1]);
+            emotionPrefixBuffer += incoming;
+            const leadingTrimmed = emotionPrefixBuffer.replace(/^\s+/, "");
+            if (!leadingTrimmed) {
+              return;
+            }
+
+            const upper = leadingTrimmed.toUpperCase();
+            const prefixConst = "[[EMOTION:";
+            if (leadingTrimmed.length < prefixConst.length) {
+              if (prefixConst.startsWith(upper)) {
+                return;
+              }
+              emotionResolved = true;
+              emitTextChunk(emotionPrefixBuffer);
+              emotionPrefixBuffer = "";
+              return;
+            }
+
+            if (upper.startsWith(prefixConst)) {
+              const closeIdx = leadingTrimmed.indexOf("]]");
+              if (closeIdx === -1) {
+                if (leadingTrimmed.length > 160) {
+                  emotionResolved = true;
+                  emitTextChunk(emotionPrefixBuffer);
+                  emotionPrefixBuffer = "";
+                }
+                return;
+              }
+
+              const rawLabel = leadingTrimmed.slice(prefixConst.length, closeIdx);
+              const matched = matchEmotionOption(rawLabel);
               if (matched) {
-                emotionCaptured = true;
                 controller.enqueue(
                   encoder.encode(
                     `data: ${JSON.stringify({
@@ -1636,134 +1617,19 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                   )
                 );
               }
-            }
-            return match[1] ?? "";
-          };
 
-          const processOutgoingText = (incoming: string) => {
-            if (!incoming) return;
-            let workingIncoming = incoming;
-
-            if (stripLeadingNewlineAfterTag) {
-              workingIncoming = workingIncoming.replace(/^[ \t]+/, "");
-              if (!workingIncoming) return;
-              if (workingIncoming.startsWith("\r\n")) {
-                workingIncoming = workingIncoming.slice(2);
-                stripLeadingNewlineAfterTag = false;
-              } else if (workingIncoming.startsWith("\n")) {
-                workingIncoming = workingIncoming.slice(1);
-                stripLeadingNewlineAfterTag = false;
-              } else {
-                stripLeadingNewlineAfterTag = false;
+              const rest = leadingTrimmed.slice(closeIdx + 2).replace(/^[ \t]*\r?\n?/, "");
+              emotionResolved = true;
+              emotionPrefixBuffer = "";
+              if (rest) {
+                emitTextChunk(rest);
               }
-              if (!workingIncoming) return;
-            }
-
-            tagScanBuf += workingIncoming;
-
-            while (tagScanBuf.length > 0) {
-              const bracketIdx = tagScanBuf.indexOf("[");
-              if (bracketIdx === -1) {
-                forwardToEmitChunk(tagScanBuf);
-                tagScanBuf = "";
-                break;
-              }
-
-              if (bracketIdx > 0) {
-                forwardToEmitChunk(tagScanBuf.slice(0, bracketIdx));
-                tagScanBuf = tagScanBuf.slice(bracketIdx);
-                continue;
-              }
-
-              if (!couldBeEmotionTagPrefix(tagScanBuf)) {
-                const step = tagScanBuf.startsWith("[[") ? 2 : 1;
-                forwardToEmitChunk(tagScanBuf.slice(0, step));
-                tagScanBuf = tagScanBuf.slice(step);
-                continue;
-              }
-
-              const isDouble = tagScanBuf.startsWith("[[");
-              const closeToken = isDouble ? "]]" : "]";
-              const nlIdx = tagScanBuf.indexOf("\n");
-              const closeIdx = tagScanBuf.indexOf(closeToken, isDouble ? 2 : 1);
-
-              if (nlIdx !== -1 && (closeIdx === -1 || nlIdx < closeIdx)) {
-                forwardToEmitChunk(tagScanBuf.slice(0, nlIdx + 1));
-                tagScanBuf = tagScanBuf.slice(nlIdx + 1);
-                continue;
-              }
-
-              if (closeIdx === -1) {
-                if (tagScanBuf.length > 160) {
-                  const step = isDouble ? 2 : 1;
-                  forwardToEmitChunk(tagScanBuf.slice(0, step));
-                  tagScanBuf = tagScanBuf.slice(step);
-                  continue;
-                }
-                break;
-              }
-
-              const candidateEnd = closeIdx + closeToken.length;
-              const candidate = tagScanBuf.slice(0, candidateEnd);
-              const tagHandled = tryHandleEmotionTagCandidate(candidate, isDouble);
-              if (tagHandled === null) {
-                const step = isDouble ? 2 : 1;
-                forwardToEmitChunk(tagScanBuf.slice(0, step));
-                tagScanBuf = tagScanBuf.slice(step);
-                continue;
-              }
-
-              let rest = tagScanBuf.slice(candidateEnd);
-              if (atLineStart) {
-                rest = rest.replace(/^[ \t]+/, "");
-                if (rest.startsWith("\r\n")) {
-                  rest = rest.slice(2);
-                } else if (rest.startsWith("\n")) {
-                  rest = rest.slice(1);
-                } else if (rest.length === 0) {
-                  stripLeadingNewlineAfterTag = true;
-                }
-              } else {
-                rest = rest.replace(/^[ \t]+/, "");
-                if (
-                  !lastEmittedWasWhitespace &&
-                  rest.length > 0 &&
-                  !rest.startsWith("\n") &&
-                  !rest.startsWith("\r")
-                ) {
-                  forwardToEmitChunk(" ");
-                }
-              }
-              tagScanBuf = rest;
-            }
-          };
-
-          const flushOutgoingTagFilter = () => {
-            if (!tagScanBuf) return;
-            const trimmedTag = tagScanBuf.trim();
-            const truncatedTagMatch =
-              /^\[\[?\s*(?:EMOTION|EMOTE|EMOTICON)(?:\s*:([^\]\n]*))?\s*\]?\]?$/i.exec(
-                trimmedTag
-              );
-            if (truncatedTagMatch) {
-              if (!emotionCaptured && truncatedTagMatch[1]) {
-                const matched = matchEmotionOption(truncatedTagMatch[1]);
-                if (matched) {
-                  emotionCaptured = true;
-                  controller.enqueue(
-                    encoder.encode(
-                      `data: ${JSON.stringify({
-                        emotion: { id: matched.id, label: matched.label },
-                      })}\n\n`
-                    )
-                  );
-                }
-              }
-              tagScanBuf = "";
               return;
             }
-            forwardToEmitChunk(tagScanBuf);
-            tagScanBuf = "";
+
+            emotionResolved = true;
+            emitTextChunk(emotionPrefixBuffer);
+            emotionPrefixBuffer = "";
           };
 
           emitStatus("thinking");
@@ -2063,7 +1929,11 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
             });
           }
 
-          flushOutgoingTagFilter();
+          if (!emotionResolved && emotionPrefixBuffer) {
+            emitTextChunk(emotionPrefixBuffer);
+            emotionPrefixBuffer = "";
+          }
+
           flushTextFilter();
 
           controller.enqueue(encoder.encode("data: [DONE]\n\n"));
