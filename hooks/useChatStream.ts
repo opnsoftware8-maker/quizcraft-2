@@ -32,6 +32,7 @@ import {
   extractLeakedToolPayloadsFromText,
   mistakeReviewToPlainText,
   sanitizeMistakeReviews,
+  stripLeakedEmotionTags,
 } from "@/lib/mistake-review";
 import type { ChatUploadedFile } from "@/lib/chat-files";
 
@@ -266,6 +267,7 @@ export function useChatStream({
       let pendingGraphemes: string[] = [];
       let readOffset = 0;
       let streamFinished = false;
+      let rawServerText = "";
       let accumulatedText = "";
       let accumulatedTables: StructuredTableData[] = [];
       let accumulatedMistakeReviews: MistakeReviewData[] = [];
@@ -461,7 +463,10 @@ export function useChatStream({
 
                 accumulatedText += sliceText;
                 lastCommitTs = now;
-                updateTargetContent(accumulatedText, "streaming");
+                updateTargetContent(
+                  stripLeakedEmotionTags(accumulatedText),
+                  "streaming"
+                );
               }
             }
           }
@@ -542,94 +547,113 @@ export function useChatStream({
         const decoder = new TextDecoder();
         let sseBuffer = "";
 
+        const processSseEvent = (evt: string) => {
+          const lines = evt.split(/\r?\n/);
+          for (const line of lines) {
+            if (!line.startsWith("data:")) continue;
+            const payload = line.slice(5).trim();
+            if (!payload) continue;
+            if (payload === "[DONE]") {
+              streamFinished = true;
+              continue;
+            }
+            try {
+              const parsed = JSON.parse(payload);
+              if (parsed?.error) {
+                throw new Error(parsed.error);
+              }
+              if (
+                typeof parsed?.status === "string" &&
+                VALID_THINKING_STAGES.has(parsed.status as ThinkingStage)
+              ) {
+                hasServerStageOrOutput = true;
+                clearStageTimers();
+                updateTargetStage(parsed.status as ThinkingStage);
+              }
+              if (
+                parsed?.emotion &&
+                typeof parsed.emotion.label === "string" &&
+                parsed.emotion.label.trim().length > 0
+              ) {
+                const emotionId =
+                  typeof parsed.emotion.id === "string" ? parsed.emotion.id : "";
+                const emotionLabel = parsed.emotion.label.trim();
+                const matched =
+                  activeEmotionsRef.current.find(
+                    (em) =>
+                      (emotionId && em.id === emotionId) ||
+                      em.label.toLowerCase() === emotionLabel.toLowerCase()
+                  ) || null;
+                applyEmotionToTarget({
+                  id: matched?.id || emotionId,
+                  label: matched?.label || emotionLabel,
+                  image: matched?.image || "",
+                });
+              }
+              if (typeof parsed?.chunk === "string" && parsed.chunk.length > 0) {
+                hasServerStageOrOutput = true;
+                clearStageTimers();
+                rawServerText += parsed.chunk;
+                const graphemes = splitGraphemes(parsed.chunk);
+                if (graphemes.length > 0) {
+                  pendingGraphemes.push(...graphemes);
+                }
+              }
+              if (parsed?.table) {
+                hasServerStageOrOutput = true;
+                clearStageTimers();
+                const validTables = sanitizeStructuredTables([parsed.table]);
+                if (validTables && validTables.length > 0) {
+                  appendTableToTarget(validTables[0]);
+                }
+              }
+              if (parsed?.mistakeReview) {
+                hasServerStageOrOutput = true;
+                clearStageTimers();
+                const validReviews = sanitizeMistakeReviews([parsed.mistakeReview]);
+                if (validReviews && validReviews.length > 0) {
+                  appendMistakeReviewToTarget(validReviews[0]);
+                }
+              }
+              if (parsed?.canvas) {
+                hasServerStageOrOutput = true;
+                clearStageTimers();
+                const validCanvases = sanitizeMathCanvases([parsed.canvas]);
+                if (validCanvases && validCanvases.length > 0) {
+                  appendCanvasToTarget(validCanvases[0]);
+                }
+              }
+            } catch (parseErr: any) {
+              if (parseErr?.message && !String(parseErr.message).includes("JSON")) {
+                throw parseErr;
+              }
+            }
+          }
+        };
+
         while (true) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            sseBuffer += decoder.decode();
+            break;
+          }
 
           sseBuffer += decoder.decode(value, { stream: true });
-          const events = sseBuffer.split("\n\n");
+          const events = sseBuffer.split(/\r?\n\r?\n/);
           sseBuffer = events.pop() || "";
 
           for (const evt of events) {
-            const lines = evt.split("\n");
-            for (const line of lines) {
-              if (!line.startsWith("data:")) continue;
-              const payload = line.slice(5).trim();
-              if (!payload) continue;
-              if (payload === "[DONE]") {
-                streamFinished = true;
-                continue;
-              }
-              try {
-                const parsed = JSON.parse(payload);
-                if (parsed?.error) {
-                  throw new Error(parsed.error);
-                }
-                if (
-                  typeof parsed?.status === "string" &&
-                  VALID_THINKING_STAGES.has(parsed.status as ThinkingStage)
-                ) {
-                  hasServerStageOrOutput = true;
-                  clearStageTimers();
-                  updateTargetStage(parsed.status as ThinkingStage);
-                }
-                if (
-                  parsed?.emotion &&
-                  typeof parsed.emotion.label === "string" &&
-                  parsed.emotion.label.trim().length > 0
-                ) {
-                  const emotionId =
-                    typeof parsed.emotion.id === "string" ? parsed.emotion.id : "";
-                  const emotionLabel = parsed.emotion.label.trim();
-                  const matched =
-                    activeEmotionsRef.current.find(
-                      (em) =>
-                        (emotionId && em.id === emotionId) ||
-                        em.label.toLowerCase() === emotionLabel.toLowerCase()
-                    ) || null;
-                  applyEmotionToTarget({
-                    id: matched?.id || emotionId,
-                    label: matched?.label || emotionLabel,
-                    image: matched?.image || "",
-                  });
-                }
-                if (typeof parsed?.chunk === "string" && parsed.chunk.length > 0) {
-                  hasServerStageOrOutput = true;
-                  clearStageTimers();
-                  const graphemes = splitGraphemes(parsed.chunk);
-                  if (graphemes.length > 0) {
-                    pendingGraphemes.push(...graphemes);
-                  }
-                }
-                if (parsed?.table) {
-                  hasServerStageOrOutput = true;
-                  clearStageTimers();
-                  const validTables = sanitizeStructuredTables([parsed.table]);
-                  if (validTables && validTables.length > 0) {
-                    appendTableToTarget(validTables[0]);
-                  }
-                }
-                if (parsed?.mistakeReview) {
-                  hasServerStageOrOutput = true;
-                  clearStageTimers();
-                  const validReviews = sanitizeMistakeReviews([parsed.mistakeReview]);
-                  if (validReviews && validReviews.length > 0) {
-                    appendMistakeReviewToTarget(validReviews[0]);
-                  }
-                }
-                if (parsed?.canvas) {
-                  hasServerStageOrOutput = true;
-                  clearStageTimers();
-                  const validCanvases = sanitizeMathCanvases([parsed.canvas]);
-                  if (validCanvases && validCanvases.length > 0) {
-                    appendCanvasToTarget(validCanvases[0]);
-                  }
-                }
-              } catch (parseErr: any) {
-                if (parseErr?.message && !String(parseErr.message).includes("JSON")) {
-                  throw parseErr;
-                }
-              }
+            if (evt.trim()) {
+              processSseEvent(evt);
+            }
+          }
+        }
+
+        if (sseBuffer.trim()) {
+          const trailingEvents = sseBuffer.split(/\r?\n\r?\n/);
+          for (const evt of trailingEvents) {
+            if (evt.trim()) {
+              processSseEvent(evt);
             }
           }
         }
@@ -638,8 +662,12 @@ export function useChatStream({
         await dripPromise;
 
         if (!controller.signal.aborted) {
+          const completeText =
+            rawServerText.length >= accumulatedText.length
+              ? rawServerText
+              : accumulatedText;
           const recovered = extractLeakedToolPayloadsFromText(
-            accumulatedText,
+            completeText,
             targetAiId
           );
           if (recovered.mistakeReviews.length > 0) {
@@ -744,8 +772,13 @@ export function useChatStream({
           (language === "en"
             ? "An error occurred while streaming response."
             : "เกิดข้อผิดพลาดระหว่างรับคำตอบจาก AI");
+        const partialText = stripLeakedEmotionTags(
+          rawServerText.length >= accumulatedText.length
+            ? rawServerText
+            : accumulatedText
+        ).trimEnd();
         updateTargetContent(
-          accumulatedText ? `${accumulatedText}\n\n${message}` : message,
+          partialText ? `${partialText}\n\n${message}` : message,
           "error"
         );
         if (chatIdForPersist && activeChatIdRef.current === chatIdForPersist) {
