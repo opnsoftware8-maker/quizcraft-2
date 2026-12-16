@@ -640,6 +640,7 @@ export function ChatMessageList({
 }: ChatMessageListProps) {
   const { language } = useLanguage();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const innerListRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number | null>(null);
   const shouldAutoScrollRef = useRef<boolean>(true);
   const prevMessageCountRef = useRef<number>(messages.length);
@@ -686,6 +687,31 @@ export function ChatMessageList({
   }, [messages]);
 
   useEffect(() => {
+    const innerEl = innerListRef.current;
+    if (!innerEl || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(() => {
+      if (!shouldAutoScrollRef.current) return;
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        const el = scrollContainerRef.current;
+        if (!el || !shouldAutoScrollRef.current) return;
+        const nextHeight = el.scrollHeight;
+        if (nextHeight !== lastScrollHeightRef.current) {
+          lastScrollHeightRef.current = nextHeight;
+          el.scrollTop = nextHeight;
+        }
+      });
+    });
+
+    observer.observe(innerEl);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
     return () => {
       if (scrollRafRef.current !== null) {
         cancelAnimationFrame(scrollRafRef.current);
@@ -728,9 +754,9 @@ export function ChatMessageList({
     <div
       ref={scrollContainerRef}
       onScroll={handleScroll}
-      className="chat-scroll-container flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 pt-3 pb-4"
+      className="chat-scroll-container flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 pt-3 pb-6"
     >
-      <div className="w-full max-w-3xl mx-auto flex flex-col gap-5">
+      <div ref={innerListRef} className="w-full max-w-3xl mx-auto flex flex-col gap-5">
         {messages.map((msg) => {
           let avatarImage: string | undefined;
           let avatarAlt = "AI";
@@ -793,7 +819,7 @@ export function ChatMessageList({
           );
         })}
 
-        <div className="h-1 shrink-0" />
+        <div className="h-2 shrink-0" />
       </div>
 
       <DataTableModal

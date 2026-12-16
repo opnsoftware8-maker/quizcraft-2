@@ -1218,8 +1218,15 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               return true;
             }
 
-            // If it was an explicit pseudo-call for calculate_math, suppress raw code leak
-            if (CALL_START_REGEX.test(rawBlock)) {
+            // If it was an explicit pseudo-call (e.g. [[call:calculate_math(...)]] or tool({ ... })), suppress raw code leak
+            if (
+              /\[\[\s*call:\s*|\bcall:\s*(?:render_math_canvas|render_data_table|render_mistake_review|calculate_math)\s*\(/i.test(
+                rawBlock
+              ) ||
+              /(?:render_math_canvas|render_data_table|render_mistake_review|calculate_math)\s*\(\s*(?:\{|["']?[a-zA-Z_][a-zA-Z0-9_]*["']?\s*[:=])/i.test(
+                rawBlock
+              )
+            ) {
               if (prefixForFallback) skipNextClosingFence = true;
               return true;
             }
@@ -1491,7 +1498,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
 
             if (
               TOOL_NARRATION_REGEX.test(trimmed) ||
-              /(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)/i.test(
+              /^\s*(?:[-*•]\s*)?`?(?:render_data_table|render_mistake_review|render_math_canvas|calculate_math)`?\s*:?\s*$/i.test(
                 trimmed
               )
             ) {
@@ -1561,6 +1568,10 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               }
               if (capturingJson) {
                 finalizeCapturedJson();
+              }
+              if (pendingFenceLine) {
+                rawEmitTextChunk(pendingFenceLine);
+                pendingFenceLine = "";
               }
               if (leftover) {
                 if (!emitExtractedPayloads(leftover)) {
