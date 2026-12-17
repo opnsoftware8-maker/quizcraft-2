@@ -142,3 +142,56 @@ export async function verifyFirebaseIdToken(
         : null,
   };
 }
+
+export function extractBearerToken(req: Request): string | null {
+  const authHeader = req.headers.get("authorization") || "";
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+  const token = match?.[1]?.trim();
+  return token ? token : null;
+}
+
+export type ServerAuthCheckResult =
+  | { ok: true; user: VerifiedFirebaseUser }
+  | { ok: false; status: 401 | 403; code: string; error: string };
+
+export async function requireVerifiedFirebaseUser(
+  req: Request
+): Promise<ServerAuthCheckResult> {
+  const token = extractBearerToken(req);
+  if (!token) {
+    return {
+      ok: false,
+      status: 401,
+      code: "AUTH_REQUIRED",
+      error: "กรุณาเข้าสู่ระบบด้วยบัญชี Google ก่อนใช้งานฟีเจอร์ AI",
+    };
+  }
+
+  let verifiedUser: VerifiedFirebaseUser | null = null;
+  try {
+    verifiedUser = await verifyFirebaseIdToken(token);
+  } catch {
+    verifiedUser = null;
+  }
+
+  if (!verifiedUser) {
+    return {
+      ok: false,
+      status: 401,
+      code: "INVALID_AUTH_TOKEN",
+      error: "เซสชันการเข้าสู่ระบบไม่ถูกต้องหรือหมดอายุ กรุณาเข้าสู่ระบบใหม่",
+    };
+  }
+
+  if (!verifiedUser.emailVerified) {
+    return {
+      ok: false,
+      status: 403,
+      code: "EMAIL_NOT_VERIFIED",
+      error: "บัญชีของคุณยังไม่ได้ยืนยันอีเมล กรุณายืนยันอีเมลก่อนใช้งาน",
+    };
+  }
+
+  return { ok: true, user: verifiedUser };
+}
+

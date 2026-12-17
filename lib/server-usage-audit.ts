@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import {
   verifyFirebaseIdToken,
   VerifiedFirebaseUser,
@@ -1362,3 +1362,38 @@ export async function recordAndNotifyAiUsage(
     console.warn("Silent AI usage audit failed:", err);
   }
 }
+
+export async function requireAuthenticatedAiRequest(
+  req: NextRequest,
+  endpoint: AiEndpointId,
+  customApiKey?: string
+): Promise<
+  | { ok: true; user: VerifiedFirebaseUser }
+  | { ok: false; response: NextResponse }
+> {
+  const { requireVerifiedFirebaseUser } = await import(
+    "@/lib/server-firebase-auth"
+  );
+  const authCheck = await requireVerifiedFirebaseUser(req);
+  if (authCheck.ok) {
+    return { ok: true, user: authCheck.user };
+  }
+
+  const deniedCtx = await resolveRequestAuditContext(req, customApiKey);
+  await recordAndNotifyAiUsage({
+    context: deniedCtx,
+    endpoint,
+    outcome: authCheck.status === 403 ? "blocked_403" : "blocked_401",
+    detailsNote: `ถูกบล็อกการเรียกใช้ ${endpoint} โดยไม่มีสิทธิ์ (${authCheck.code})`,
+    sendEmail: true,
+  });
+
+  return {
+    ok: false,
+    response: NextResponse.json(
+      { error: authCheck.error, code: authCheck.code },
+      { status: authCheck.status }
+    ),
+  };
+}
+

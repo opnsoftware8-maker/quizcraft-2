@@ -4,31 +4,55 @@ import { Type } from "@google/genai";
 import {
   resolveRequestAuditContext,
   recordAndNotifyAiUsage,
+  requireAuthenticatedAiRequest,
 } from "@/lib/server-usage-audit";
 
 export async function POST(req: NextRequest) {
   try {
-    const {
-      notes,
-      question,
-      context = "",
-      idealKeyPoints = [],
-      studentAnswer,
-    } = await req.json();
+    const customApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const authCheck = await requireAuthenticatedAiRequest(
+      req,
+      "grade-subjective",
+      customApiKey
+    );
+    if (!authCheck.ok) {
+      return authCheck.response;
+    }
 
-    if (!notes || typeof notes !== "string") {
+    const body = await req.json();
+    const rawNotes = body?.notes;
+    const question =
+      typeof body?.question === "string" ? body.question.slice(0, 4000) : "";
+    const context =
+      typeof body?.context === "string" ? body.context.slice(0, 4000) : "";
+    const idealKeyPoints = Array.isArray(body?.idealKeyPoints)
+      ? body.idealKeyPoints
+          .filter((p: unknown): p is string => typeof p === "string")
+          .slice(0, 20)
+          .map((p: string) => p.slice(0, 500))
+      : [];
+    const rawStudentAnswer = body?.studentAnswer;
+
+    if (!rawNotes || typeof rawNotes !== "string") {
       return NextResponse.json(
         { error: "ข้อมูลเนื้อหาสรุปไม่ถูกต้อง" },
         { status: 400 }
       );
     }
 
-    if (!studentAnswer || typeof studentAnswer !== "string" || studentAnswer.trim().length === 0) {
+    if (
+      !rawStudentAnswer ||
+      typeof rawStudentAnswer !== "string" ||
+      rawStudentAnswer.trim().length === 0
+    ) {
       return NextResponse.json(
         { error: "กรุณากรอกคำตอบข้อเขียนของท่านก่อนกดส่งตรวจ" },
         { status: 400 }
       );
     }
+
+    const notes = rawNotes.trim().slice(0, 200_000);
+    const studentAnswer = rawStudentAnswer.trim().slice(0, 20_000);
 
     const prompt = `You are a strict, constructive academic grader and professor evaluating a student's subjective examination answer.
 You MUST grade strictly based on the provided student notes (NotebookLM summary). Do NOT use external facts.

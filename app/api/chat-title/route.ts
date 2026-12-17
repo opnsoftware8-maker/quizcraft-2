@@ -3,6 +3,7 @@ import { generateContentWithMeta, isMissingGeminiKeyError } from "@/lib/gemini";
 import {
   resolveRequestAuditContext,
   recordAndNotifyAiUsage,
+  requireAuthenticatedAiRequest,
 } from "@/lib/server-usage-audit";
 
 const EMOJI_STRIP_REGEX =
@@ -10,6 +11,16 @@ const EMOJI_STRIP_REGEX =
 
 export async function POST(req: NextRequest) {
   try {
+    const headerApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const authCheck = await requireAuthenticatedAiRequest(
+      req,
+      "chat-title",
+      headerApiKey
+    );
+    if (!authCheck.ok) {
+      return authCheck.response;
+    }
+
     const body = await req.json();
     const userMessage =
       typeof body?.userMessage === "string"
@@ -21,7 +32,9 @@ export async function POST(req: NextRequest) {
         : "";
     const language = body?.language === "en" ? "en" : "th";
     const customApiKey: string | undefined =
-      body?.customApiKey || req.headers.get("x-gemini-api-key") || undefined;
+      (typeof body?.customApiKey === "string" && body.customApiKey.trim()) ||
+      headerApiKey ||
+      undefined;
     const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
     if (!userMessage) {

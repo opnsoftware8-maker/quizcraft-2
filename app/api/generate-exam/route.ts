@@ -4,13 +4,24 @@ import { Type } from "@google/genai";
 import {
   resolveRequestAuditContext,
   recordAndNotifyAiUsage,
+  requireAuthenticatedAiRequest,
 } from "@/lib/server-usage-audit";
 
 export async function POST(req: NextRequest) {
   try {
-    const { notes, questionCount = 5, difficulty = "mixed", customPrompt = "", language = "en" } = await req.json();
+    const customApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const authCheck = await requireAuthenticatedAiRequest(
+      req,
+      "generate-exam",
+      customApiKey
+    );
+    if (!authCheck.ok) {
+      return authCheck.response;
+    }
 
-    if (!notes || typeof notes !== "string" || notes.trim().length < 20) {
+    const { notes: rawNotes, questionCount = 5, difficulty = "mixed", customPrompt = "", language = "en" } = await req.json();
+
+    if (!rawNotes || typeof rawNotes !== "string" || rawNotes.trim().length < 20) {
       return NextResponse.json(
         {
           error:
@@ -22,6 +33,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const notes = rawNotes.trim().slice(0, 200_000);
     const isEn = language === "en";
 
     const maxAllowed = 200;

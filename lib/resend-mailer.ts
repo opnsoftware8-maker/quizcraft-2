@@ -247,6 +247,43 @@ export async function sendResendEmailWithRetry(args: {
   });
 }
 
+function isPrivateOrRestrictedHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "::1" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+
+  // Block IPv4 loopback, private RFC1918, link-local / cloud metadata, and CGNAT
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4Match) {
+    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+
+  // Block IPv6 ULA / link-local / IPv4-mapped loopback or private addresses
+  if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+    return true;
+  }
+  if (host.startsWith("::ffff:")) {
+    return isPrivateOrRestrictedHostname(host.slice("::ffff:".length));
+  }
+
+  return false;
+}
+
 export async function sendWebhookSafe(
   webhookUrl: string,
   message: string
@@ -255,6 +292,9 @@ export async function sendWebhookSafe(
   try {
     const parsed = new URL(webhookUrl);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return false;
+    }
+    if (isPrivateOrRestrictedHostname(parsed.hostname)) {
       return false;
     }
     const res = await fetch(parsed.toString(), {

@@ -404,7 +404,8 @@ function findMatchingDelimiter(
   text: string,
   openIndex: number,
   openChar: string,
-  closeChar: string
+  closeChar: string,
+  allowSingleQuote = true
 ): number {
   let depth = 0;
   let quote: '"' | "'" | null = null;
@@ -423,8 +424,8 @@ function findMatchingDelimiter(
       continue;
     }
 
-    if (ch === '"' || ch === "'") {
-      quote = ch;
+    if (ch === '"' || (allowSingleQuote && ch === "'")) {
+      quote = ch as '"' | "'";
     } else if (ch === openChar) {
       depth++;
     } else if (ch === closeChar) {
@@ -701,33 +702,47 @@ export function extractLeakedToolPayloadsFromText(
   let i = 0;
   while (i < working.length) {
     if (working[i] === "{") {
-      const j = findMatchingDelimiter(working, i, "{", "}");
-      if (j !== -1) {
-        const candidate = working.slice(i, j + 1);
-        if (
-          /(?:rows|columns|items|records|gridMode|boards|scene3d|functions|curves|shapes|angles|lines|annotations|params|animation|steps|readouts)/i.test(
-            candidate
-          )
-        ) {
-          const parsed = parseLooseObjectLiteral(candidate);
-          if (parsed && tryAcceptParsedObject(parsed)) {
-            let removeStart = i;
-            let removeEnd = j + 1;
+      const lookahead = working.slice(i, i + 160);
+      const startsLikeObject =
+        /^\{\s*(?:"[^"\n]{1,64}"\s*:|'[^'\n]{1,64}'\s*:|[a-zA-Z_][a-zA-Z0-9_]*\s*:)/.test(
+          lookahead
+        );
+      if (startsLikeObject) {
+        const isStrictDoubleQuotedStart = /^\{\s*"/.test(lookahead);
+        const j = findMatchingDelimiter(
+          working,
+          i,
+          "{",
+          "}",
+          !isStrictDoubleQuotedStart
+        );
+        if (j !== -1) {
+          const candidate = working.slice(i, j + 1);
+          if (
+            /(?:rows|columns|items|records|gridMode|boards|scene3d|functions|curves|shapes|angles|lines|annotations|params|animation|steps|readouts)/i.test(
+              candidate
+            )
+          ) {
+            const parsed = parseLooseObjectLiteral(candidate);
+            if (parsed && tryAcceptParsedObject(parsed)) {
+              let removeStart = i;
+              let removeEnd = j + 1;
 
-            const openFenceMatch = working
-              .slice(0, removeStart)
-              .match(/```(?:json|js|javascript)?\s*$/i);
-            if (openFenceMatch && openFenceMatch.index !== undefined) {
-              removeStart = openFenceMatch.index;
-            }
-            const closeFenceMatch = working.slice(removeEnd).match(/^\s*```/);
-            if (closeFenceMatch) {
-              removeEnd += closeFenceMatch[0].length;
-            }
+              const openFenceMatch = working
+                .slice(0, removeStart)
+                .match(/```(?:json|js|javascript)?\s*$/i);
+              if (openFenceMatch && openFenceMatch.index !== undefined) {
+                removeStart = openFenceMatch.index;
+              }
+              const closeFenceMatch = working.slice(removeEnd).match(/^\s*```/);
+              if (closeFenceMatch) {
+                removeEnd += closeFenceMatch[0].length;
+              }
 
-            braceSpans.push({ start: removeStart, end: removeEnd });
-            i = removeEnd;
-            continue;
+              braceSpans.push({ start: removeStart, end: removeEnd });
+              i = removeEnd;
+              continue;
+            }
           }
         }
       }

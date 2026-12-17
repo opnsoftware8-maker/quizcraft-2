@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAiClient, TEXT_MODELS } from "@/lib/gemini";
 import { isValidGeminiApiKeyFormat } from "@/lib/custom-key";
+import { requireVerifiedFirebaseUser } from "@/lib/server-firebase-auth";
 
 const VERIFY_MODELS = Array.from(new Set(TEXT_MODELS));
 
@@ -17,6 +18,14 @@ function isInvalidKeyError(msg: string, code?: unknown): boolean {
 
 export async function POST(req: NextRequest) {
   try {
+    const authCheck = await requireVerifiedFirebaseUser(req);
+    if (!authCheck.ok) {
+      return NextResponse.json(
+        { valid: false, error: authCheck.error, code: authCheck.code },
+        { status: authCheck.status }
+      );
+    }
+
     const { apiKey } = await req.json();
 
     if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {

@@ -6,6 +6,8 @@ import {
   sendResendEmailWithRetry,
   sendWebhookSafe,
 } from "@/lib/resend-mailer";
+import { requireVerifiedFirebaseUser } from "@/lib/server-firebase-auth";
+import { isVoiceOwnerAdmin } from "@/lib/voice-access";
 
 const ALLOWED_EVENT_TYPES = new Set([
   "visit",
@@ -15,6 +17,8 @@ const ALLOWED_EVENT_TYPES = new Set([
   "feedback",
   "test",
 ] as const);
+
+const MAX_THROTTLE_ENTRIES = 2000;
 
 // Keep recent notification logs in memory so admin can view them on the dashboard
 interface NotificationRecord {
@@ -54,6 +58,38 @@ function getLastNotifiedMap(): Record<string, number> {
     globalThis.__lastNotifiedTimeMap = {};
   }
   return globalThis.__lastNotifiedTimeMap;
+}
+
+function pruneThrottleMap(map: Record<string, number>, nowMs: number): void {
+  const keys = Object.keys(map);
+  if (keys.length < MAX_THROTTLE_ENTRIES) return;
+
+  const maxAgeMs = 10 * 60 * 1000;
+  for (const key of keys) {
+    if (nowMs - map[key] > maxAgeMs) {
+      delete map[key];
+    }
+  }
+
+  const remainingKeys = Object.keys(map);
+  if (remainingKeys.length >= MAX_THROTTLE_ENTRIES) {
+    remainingKeys.sort((a, b) => map[a] - map[b]);
+    const deleteCount = remainingKeys.length - MAX_THROTTLE_ENTRIES + 200;
+    for (let i = 0; i < deleteCount; i++) {
+      delete map[remainingKeys[i]];
+    }
+  }
+}
+
+function getClientIp(req: NextRequest): string {
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first.slice(0, 64);
+  }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp.slice(0, 64);
+  return "unknown";
 }
 
 function detectDevice(userAgent: string): string {
@@ -104,7 +140,24 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const authCheck = await requireVerifiedFirebaseUser(req);
+  if (!authCheck.ok) {
+    return NextResponse.json(
+      { error: authCheck.error, code: authCheck.code },
+      { status: authCheck.status }
+    );
+  }
+  if (!isVoiceOwnerAdmin(authCheck.user)) {
+    return NextResponse.json(
+      {
+        error: "เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถเข้าถึงบันทึกการแจ้งเตือนได้",
+        code: "ADMIN_REQUIRED",
+      },
+      { status: 403 }
+    );
+  }
+
   const logs = getNotificationLogs();
   const cfg = resolveNotificationConfig();
   const hasGeminiKey = Boolean(cleanEnvValue(process.env.GEMINI_API_KEY));
@@ -155,6 +208,41 @@ export async function POST(req: NextRequest) {
       typeof body.feedbackMessage === "string" ? body.feedbackMessage : "";
     const isTest = body.isTest === true;
 
+    let authenticatedUid: string | null = null;
+    if (isTest || eventType === "test") {
+      const authCheck = await requireVerifiedFirebaseUser(req);
+      if (!authCheck.ok) {
+        return NextResponse.json(
+          { error: authCheck.error, code: authCheck.code },
+          { status: authCheck.status }
+        );
+      }
+      if (!isVoiceOwnerAdmin(authCheck.user)) {
+        return NextResponse.json(
+          {
+            error: "เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถทดสอบส่งการแจ้งเตือนได้",
+            code: "ADMIN_REQUIRED",
+          },
+          { status: 403 }
+        );
+      }
+      authenticatedUid = authCheck.user.uid;
+    } else if (
+      eventType === "feedback" ||
+      eventType === "summary_started" ||
+      eventType === "exam_started" ||
+      eventType === "name_registered"
+    ) {
+      const authCheck = await requireVerifiedFirebaseUser(req);
+      if (!authCheck.ok) {
+        return NextResponse.json(
+          { error: authCheck.error, code: authCheck.code },
+          { status: authCheck.status }
+        );
+      }
+      authenticatedUid = authCheck.user.uid;
+    }
+
     if (eventType === "feedback") {
       if (typeof feedbackMessage !== "string" || !feedbackMessage.trim()) {
         return NextResponse.json(
@@ -169,25 +257,38 @@ export async function POST(req: NextRequest) {
     const detectedSource = categorizeReferrer(referrer || req.headers.get("referer") || "");
     const now = new Date();
     const thaiFormattedTime = formatThaiTime(now);
+    const clientIp = getClientIp(req);
 
     // Rate-limiting check:
-    // - Never throttle test or user feedback submissions
-    // - Short 10s duplicate-click guard for summary_started / exam_started
-    // - 3-minute cooldown for page visits
+    // - Never throttle admin-only test submissions
+    // - 60s cooldown on user feedback per UID + IP to prevent mail quota abuse
+    // - 10s duplicate-click guard for summary_started / exam_started
+    // - 3-minute cooldown for page visits keyed by IP + visitorId
     const lastNotifiedMap = getLastNotifiedMap();
     const nowMs = Date.now();
+    pruneThrottleMap(lastNotifiedMap, nowMs);
+
     const cooldownPeriodMs =
-      eventType === "summary_started" || eventType === "exam_started"
-        ? 10 * 1000
-        : 3 * 60 * 1000;
-    const throttleKey = `${visitorId || "anon"}_${eventType}`;
+      eventType === "feedback"
+        ? 60 * 1000
+        : eventType === "summary_started" || eventType === "exam_started"
+          ? 10 * 1000
+          : 3 * 60 * 1000;
+    const identityKey = authenticatedUid || visitorId || "anon";
+    const throttleKey = `${clientIp}_${identityKey}_${eventType}`;
 
     if (
       !isTest &&
-      eventType !== "feedback" &&
+      eventType !== "test" &&
       lastNotifiedMap[throttleKey] &&
       nowMs - lastNotifiedMap[throttleKey] < cooldownPeriodMs
     ) {
+      if (eventType === "feedback") {
+        return NextResponse.json(
+          { error: "กรุณารอสักครู่ (ประมาณ 1 นาที) ก่อนส่งคำแนะนำอีกครั้ง" },
+          { status: 429 }
+        );
+      }
       return NextResponse.json({
         success: true,
         throttled: true,
@@ -374,14 +475,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       emailSent,
-      record: newRecord,
-      deliveryStatus,
-      targetEmail,
+      recordId: newRecord.id,
+      timestamp: thaiFormattedTime,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Notification API error:", error);
     return NextResponse.json(
-      { error: "Failed to process notification", details: error.message },
+      { error: "Failed to process notification" },
       { status: 500 }
     );
   }

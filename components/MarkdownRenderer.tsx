@@ -486,16 +486,48 @@ const MemoizedMarkdownBlock = React.memo(function MemoizedMarkdownBlock({
         </blockquote>
       ),
       hr: () => <hr className="my-5 border-[#E5E3DC]" />,
-      a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
-        <a
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="underline underline-offset-2 text-[#1F1E1D] hover:text-[#57554F] transition-colors"
-        >
-          {renderRichChildren(children, mathEntries)}
-        </a>
-      ),
+      a: ({ href, children }: { href?: string; children?: React.ReactNode }) => {
+        const safeHref = (() => {
+          if (typeof href !== "string") return null;
+          const trimmed = href.trim();
+          if (!trimmed) return null;
+          if (trimmed.startsWith("#") || (trimmed.startsWith("/") && !trimmed.startsWith("//"))) {
+            return trimmed;
+          }
+          try {
+            const parsed = new URL(trimmed, "https://example.invalid");
+            if (
+              parsed.protocol === "https:" ||
+              parsed.protocol === "http:" ||
+              parsed.protocol === "mailto:"
+            ) {
+              return trimmed;
+            }
+          } catch {
+            return null;
+          }
+          return null;
+        })();
+
+        if (!safeHref) {
+          return (
+            <span className="text-[#1F1E1D]">
+              {renderRichChildren(children, mathEntries)}
+            </span>
+          );
+        }
+
+        return (
+          <a
+            href={safeHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-2 text-[#1F1E1D] hover:text-[#57554F] transition-colors"
+          >
+            {renderRichChildren(children, mathEntries)}
+          </a>
+        );
+      },
       pre: ({ children }: { children?: React.ReactNode }) => (
         <pre className="my-3.5 rounded-xl bg-[#EFECE4] border border-[#E2DFD7] overflow-x-auto p-3.5 text-[13.5px] leading-relaxed font-mono text-[#1F1E1D] [&>code]:bg-transparent [&>code]:p-0 [&>code]:rounded-none [&>code]:block [&>code]:whitespace-pre [&>code]:text-[13.5px]">
           {children}

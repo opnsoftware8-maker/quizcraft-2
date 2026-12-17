@@ -4,19 +4,40 @@ import { Type } from "@google/genai";
 import {
   resolveRequestAuditContext,
   recordAndNotifyAiUsage,
+  requireAuthenticatedAiRequest,
 } from "@/lib/server-usage-audit";
 
 export async function POST(req: NextRequest) {
   try {
-    const { subject, examTitle, scorePercentage, incorrectQuestions = [] } = await req.json();
-
     const customApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const authCheck = await requireAuthenticatedAiRequest(
+      req,
+      "diagnose-weakness",
+      customApiKey
+    );
+    if (!authCheck.ok) {
+      return authCheck.response;
+    }
+
+    const body = await req.json();
+    const subject =
+      typeof body?.subject === "string" ? body.subject.slice(0, 200) : "";
+    const examTitle =
+      typeof body?.examTitle === "string" ? body.examTitle.slice(0, 200) : "";
+    const scorePercentage = Number.isFinite(Number(body?.scorePercentage))
+      ? Math.min(100, Math.max(0, Number(body.scorePercentage)))
+      : 0;
+    const incorrectQuestions = Array.isArray(body?.incorrectQuestions)
+      ? body.incorrectQuestions.slice(0, 60)
+      : [];
+
     const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
     const weakPointsText = incorrectQuestions
+      .filter((item: unknown): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
       .map(
-        (item: { question: string; keyConcept: string; explanation: string; userChoiceText?: string; correctText?: string }, i: number) =>
-          `ข้อที่ ${i + 1}: ${item.question}\n- มโนทัศน์ที่ทดสอบ: ${item.keyConcept}\n- เฉลย: ${item.correctText || ""}\n- คำตอบของผู้เรียนที่ตอบผิด: ${item.userChoiceText || ""}\n- เหตุผล: ${item.explanation}`
+        (item: Record<string, unknown>, i: number) =>
+          `ข้อที่ ${i + 1}: ${String(item.question || "").slice(0, 800)}\n- มโนทัศน์ที่ทดสอบ: ${String(item.keyConcept || "").slice(0, 300)}\n- เฉลย: ${String(item.correctText || "").slice(0, 400)}\n- คำตอบของผู้เรียนที่ตอบผิด: ${String(item.userChoiceText || "").slice(0, 400)}\n- เหตุผล: ${String(item.explanation || "").slice(0, 800)}`
       )
       .join("\n\n");
 

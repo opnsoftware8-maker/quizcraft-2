@@ -5,6 +5,7 @@ import { StructuredHomeworkSolution } from "@/types/exam";
 import {
   resolveRequestAuditContext,
   recordAndNotifyAiUsage,
+  requireAuthenticatedAiRequest,
 } from "@/lib/server-usage-audit";
 
 const homeworkSchema = {
@@ -153,39 +154,74 @@ function buildMarkdownFromSolution(sol: StructuredHomeworkSolution, lang: string
 
 export async function POST(req: NextRequest) {
   try {
-    const { problemText, promptInstruction, imageBase64, imageMimeType, images, customApiKey, language = "th" } = await req.json();
+    const headerApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const authCheck = await requireAuthenticatedAiRequest(
+      req,
+      "solve-homework",
+      headerApiKey
+    );
+    if (!authCheck.ok) {
+      return authCheck.response;
+    }
+
+    const body = await req.json();
+    const problemText =
+      typeof body?.problemText === "string" ? body.problemText.slice(0, 50_000) : "";
+    const promptInstruction =
+      typeof body?.promptInstruction === "string"
+        ? body.promptInstruction.slice(0, 2000)
+        : "";
+    const imageBase64 =
+      typeof body?.imageBase64 === "string" ? body.imageBase64 : undefined;
+    const imageMimeType =
+      typeof body?.imageMimeType === "string" ? body.imageMimeType : undefined;
+    const images = Array.isArray(body?.images) ? body.images.slice(0, 8) : undefined;
+    const customApiKey =
+      typeof body?.customApiKey === "string" ? body.customApiKey : undefined;
+    const language = body?.language === "en" ? "en" : "th";
     const isEn = language === "en";
+
+    const safeImageMime = (candidate?: unknown): string =>
+      typeof candidate === "string" &&
+      /^image\/(jpeg|jpg|png|webp|gif|heic|heif)$/i.test(candidate)
+        ? candidate
+        : "image/jpeg";
 
     // Gather all images (supports both multi-image array and legacy single image)
     const allImages: Array<{ base64: string; mimeType: string }> = [];
 
-    if (Array.isArray(images) && images.length > 0) {
+    if (images && images.length > 0) {
       for (const img of images) {
-        const rawData = img.dataUrl || img.base64 || "";
-        if (rawData) {
-          const cleanBase64 = rawData.replace(/^data:image\/\w+;base64,/, "");
+        if (!img || typeof img !== "object") continue;
+        const rawData =
+          typeof img.dataUrl === "string"
+            ? img.dataUrl
+            : typeof img.base64 === "string"
+              ? img.base64
+              : "";
+        if (rawData && rawData.length <= 15_000_000) {
+          const cleanBase64 = rawData.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
           allImages.push({
             base64: cleanBase64,
-            mimeType: img.mimeType || img.type || "image/jpeg",
+            mimeType: safeImageMime(img.mimeType || img.type),
           });
         }
       }
-    } else if (imageBase64) {
-      const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, "");
+    } else if (imageBase64 && imageBase64.length <= 15_000_000) {
+      const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
       allImages.push({
         base64: cleanBase64,
-        mimeType: imageMimeType || "image/jpeg",
+        mimeType: safeImageMime(imageMimeType),
       });
     }
 
-    if (!problemText && allImages.length === 0) {
+    if (!problemText.trim() && allImages.length === 0) {
       return NextResponse.json(
         { error: "กรุณาระบุข้อความโจทย์หรืออัปโหลดรูปภาพโจทย์ปัญหา" },
         { status: 400 }
       );
     }
 
-    const headerApiKey = req.headers.get("x-gemini-api-key") || undefined;
     const effectiveApiKey = customApiKey || headerApiKey;
     const auditContext = await resolveRequestAuditContext(req, effectiveApiKey);
 

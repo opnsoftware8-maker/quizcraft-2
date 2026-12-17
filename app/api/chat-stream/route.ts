@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  FinishReason,
+  FunctionCallingConfigMode,
   FunctionDeclaration,
   GenerateContentResponse,
   ThinkingLevel,
@@ -10,6 +12,7 @@ import {
   hasGeminiApiKey,
   MissingGeminiKeyError,
   isMissingGeminiKeyError,
+  TEXT_MODELS,
 } from "@/lib/gemini";
 import {
   evaluateFormulaWithMathJs,
@@ -25,9 +28,11 @@ import {
 import {
   resolveRequestAuditContext,
   recordAndNotifyAiUsage,
+  requireAuthenticatedAiRequest,
 } from "@/lib/server-usage-audit";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 120;
 
 type StreamThinkingStage =
   | "thinking"
@@ -727,15 +732,27 @@ const renderMathCanvasDeclaration: FunctionDeclaration = {
 
 export async function POST(req: NextRequest) {
   try {
+    const headerApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const authCheck = await requireAuthenticatedAiRequest(
+      req,
+      "chat-stream",
+      headerApiKey
+    );
+    if (!authCheck.ok) {
+      return authCheck.response;
+    }
+
     const body = await req.json();
     const rawMessages: IncomingChatMessage[] = Array.isArray(body?.messages)
-      ? body.messages
+      ? body.messages.slice(-40)
       : [];
     const language: string = body?.language === "en" ? "en" : "th";
     const chatMode: "casual" | "tutor" =
       body?.chatMode === "casual" ? "casual" : "tutor";
     const customApiKey: string | undefined =
-      body?.customApiKey || req.headers.get("x-gemini-api-key") || undefined;
+      (typeof body?.customApiKey === "string" && body.customApiKey.trim()) ||
+      headerApiKey ||
+      undefined;
     const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
     if (!hasGeminiApiKey(customApiKey)) {
@@ -807,13 +824,15 @@ export async function POST(req: NextRequest) {
         if (
           (f.kind === "image" || f.kind === "pdf") &&
           typeof f.base64Data === "string" &&
-          f.base64Data.length > 0
+          f.base64Data.length > 0 &&
+          f.base64Data.length <= 15_000_000
         ) {
           const cleanBase64 = f.base64Data.replace(/^data:[^;]+;base64,/, "");
           const safeMime =
             f.kind === "pdf"
               ? "application/pdf"
-              : typeof f.mimeType === "string" && f.mimeType.startsWith("image/")
+              : typeof f.mimeType === "string" &&
+                  /^image\/(jpeg|jpg|png|webp|gif|heic|heif)$/i.test(f.mimeType)
                 ? f.mimeType
                 : "image/jpeg";
           parts.push({
@@ -852,13 +871,36 @@ export async function POST(req: NextRequest) {
       return parts;
     };
 
-    const initialContents: any[] = validMessages.map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts:
+    const initialContents: any[] = [];
+    for (const m of validMessages) {
+      const role = m.role === "assistant" ? "model" : "user";
+      const parts =
         m.role === "assistant"
-          ? [{ text: m.content }]
-          : buildUserParts(m),
-    }));
+          ? m.content.trim().length > 0
+            ? [{ text: m.content }]
+            : []
+          : buildUserParts(m);
+      if (parts.length === 0) continue;
+
+      const prevTurn = initialContents[initialContents.length - 1];
+      if (prevTurn && prevTurn.role === role) {
+        prevTurn.parts.push(...parts);
+      } else {
+        initialContents.push({ role, parts });
+      }
+    }
+
+    if (initialContents.length === 0) {
+      return NextResponse.json(
+        {
+          error:
+            language === "en"
+              ? "Please enter a message or attach a file before sending."
+              : "กรุณาพิมพ์ข้อความหรือแนบไฟล์ก่อนส่ง",
+        },
+        { status: 400 }
+      );
+    }
 
     const isCasualMode = chatMode === "casual";
     const hasPersona = Boolean(personaName || personaDescription);
@@ -1099,11 +1141,23 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
         let emittedReplyChars = 0;
         let emittedReplyPreviewRaw = "";
 
+        let emittedAnyCard = false;
+
         try {
-          const currentContents: any[] = [...initialContents];
+          const currentContents: any[] = initialContents.map((c) => ({
+            role: c.role,
+            parts: [...c.parts],
+          }));
           const MAX_TOOL_ROUNDS = 3;
+          const MAX_CONTINUATION_HOPS = 4;
+          const MAX_RECOVERY_HOPS = 2;
+          const MAX_TOTAL_ITERATIONS =
+            MAX_TOOL_ROUNDS + MAX_CONTINUATION_HOPS + MAX_RECOVERY_HOPS;
+
           let pinnedModel: string | null = null;
+          const failedModels = new Set<string>();
           let emotionResolved = validEmotions.length === 0;
+          let checkingRoundEmotionPrefix = validEmotions.length > 0;
           let emotionPrefixBuffer = "";
 
           const matchEmotionOption = (rawLabel: string): IncomingEmotionOption | null => {
@@ -1139,6 +1193,10 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
           const CALL_START_REGEX =
             /(?:\[\[\s*call:\s*|\bcall:\s*)?(render_math_canvas|render_data_table|render_mistake_review|calculate_math)\s*\(/i;
           const ORPHAN_GRIDMODE_REGEX = /^\s*["']?gridMode["']?\s*:/i;
+          const JSON_OBJECT_LINE_REGEX =
+            /^\s*\{\s*(?:"[^"\n]{1,64}"\s*:|'[^'\n]{1,64}'\s*:|[a-zA-Z_][a-zA-Z0-9_]*\s*:)/;
+          const TOOL_PAYLOAD_HINT_REGEX =
+            /(?:title|columns|rows|items|records|gridMode|boards|scene3d|functions|curves|shapes|angles|lines|annotations|params|animation|steps|readouts|formula|variables)/i;
           const SUSPICIOUS_PREFIXES = [
             "เรียกใช้",
             "calling",
@@ -1163,6 +1221,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
           let jsonBuffer = "";
           let jsonDepth = 0;
           let jsonQuote: '"' | "'" | null = null;
+          let jsonAllowSingleQuote = false;
           let jsonEsc = false;
 
           let capturingCall = false;
@@ -1176,6 +1235,29 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
           let callPendingClosingBrackets = false;
 
           let leakedSeq = 0;
+
+          const resetJsonCaptureState = () => {
+            capturingJson = false;
+            fencePrefix = "";
+            jsonBuffer = "";
+            jsonDepth = 0;
+            jsonQuote = null;
+            jsonAllowSingleQuote = false;
+            jsonEsc = false;
+          };
+
+          const resetCallCaptureState = () => {
+            capturingCall = false;
+            callOrphanMode = false;
+            fencePrefix = "";
+            callBuffer = "";
+            callParenDepth = 0;
+            callBraceDepth = 0;
+            callBracketDepth = 0;
+            callQuote = null;
+            callEsc = false;
+            callPendingClosingBrackets = false;
+          };
 
           const emitExtractedPayloads = (
             rawBlock: string,
@@ -1192,6 +1274,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                 );
               }
               emittedAny = true;
+              emittedAnyCard = true;
             }
             if (extracted.mistakeReviews.length > 0) {
               for (const mrv of extracted.mistakeReviews) {
@@ -1200,6 +1283,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                 );
               }
               emittedAny = true;
+              emittedAnyCard = true;
             }
             if (extracted.tables.length > 0) {
               for (const tbl of extracted.tables) {
@@ -1208,17 +1292,23 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                 );
               }
               emittedAny = true;
+              emittedAnyCard = true;
             }
 
             if (emittedAny) {
               if (prefixForFallback) skipNextClosingFence = true;
               if (extracted.cleanText) {
-                rawEmitTextChunk(extracted.cleanText);
+                const trail =
+                  /\n\s*$/.test(rawBlock) && !extracted.cleanText.endsWith("\n")
+                    ? "\n"
+                    : "";
+                rawEmitTextChunk(`${extracted.cleanText}${trail}`);
               }
               return true;
             }
 
-            // If it was an explicit pseudo-call (e.g. [[call:calculate_math(...)]] or tool({ ... })), suppress raw code leak
+            // If it was an explicit pseudo-call (e.g. [[call:calculate_math(...)]] or tool({ ... })),
+            // strip the pseudo-call while preserving any non-tool prose remaining in extracted.cleanText.
             if (
               /\[\[\s*call:\s*|\bcall:\s*(?:render_math_canvas|render_data_table|render_mistake_review|calculate_math)\s*\(/i.test(
                 rawBlock
@@ -1228,6 +1318,13 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               )
             ) {
               if (prefixForFallback) skipNextClosingFence = true;
+              if (extracted.cleanText) {
+                const trail =
+                  /\n\s*$/.test(rawBlock) && !extracted.cleanText.endsWith("\n")
+                    ? "\n"
+                    : "";
+                rawEmitTextChunk(`${extracted.cleanText}${trail}`);
+              }
               return true;
             }
 
@@ -1237,12 +1334,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
           const finalizeCapturedJson = () => {
             const rawBlock = jsonBuffer;
             const prefix = fencePrefix;
-            capturingJson = false;
-            fencePrefix = "";
-            jsonBuffer = "";
-            jsonDepth = 0;
-            jsonQuote = null;
-            jsonEsc = false;
+            resetJsonCaptureState();
 
             if (emitExtractedPayloads(rawBlock, prefix)) {
               return;
@@ -1254,16 +1346,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
           const finalizeCapturedCall = () => {
             const rawBlock = callBuffer;
             const prefix = fencePrefix;
-            capturingCall = false;
-            callOrphanMode = false;
-            fencePrefix = "";
-            callBuffer = "";
-            callParenDepth = 0;
-            callBraceDepth = 0;
-            callBracketDepth = 0;
-            callQuote = null;
-            callEsc = false;
-            callPendingClosingBrackets = false;
+            resetCallCaptureState();
 
             if (emitExtractedPayloads(rawBlock, prefix)) {
               return;
@@ -1285,8 +1368,10 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                   jsonQuote = null;
                 }
               } else {
-                if (ch === '"' || ch === "'") {
-                  jsonQuote = ch;
+                if (ch === '"') {
+                  jsonQuote = '"';
+                } else if (ch === "'" && jsonAllowSingleQuote) {
+                  jsonQuote = "'";
                 } else if (ch === "{") {
                   jsonDepth++;
                 } else if (ch === "}") {
@@ -1297,14 +1382,15 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                   }
                 }
               }
-              if (jsonBuffer.length > 35000) {
+
+              // Abort early if this brace block is normal prose/math/code rather than a leaked tool payload
+              if (
+                (jsonQuote === "'" && jsonBuffer.includes("\n\n")) ||
+                (jsonBuffer.length > 900 && !TOOL_PAYLOAD_HINT_REGEX.test(jsonBuffer)) ||
+                jsonBuffer.length > 35000
+              ) {
                 const aborted = `${fencePrefix}${jsonBuffer}`;
-                capturingJson = false;
-                fencePrefix = "";
-                jsonBuffer = "";
-                jsonDepth = 0;
-                jsonQuote = null;
-                jsonEsc = false;
+                resetJsonCaptureState();
                 rawEmitTextChunk(aborted);
                 return str.slice(idx + 1);
               }
@@ -1363,18 +1449,12 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                 }
               }
 
-              if (callBuffer.length > 35000) {
+              if (
+                (callQuote === "'" && callBuffer.includes("\n\n")) ||
+                callBuffer.length > 35000
+              ) {
                 const aborted = `${fencePrefix}${callBuffer}`;
-                capturingCall = false;
-                callOrphanMode = false;
-                fencePrefix = "";
-                callBuffer = "";
-                callParenDepth = 0;
-                callBraceDepth = 0;
-                callBracketDepth = 0;
-                callQuote = null;
-                callEsc = false;
-                callPendingClosingBrackets = false;
+                resetCallCaptureState();
                 rawEmitTextChunk(aborted);
                 return str.slice(idx + 1);
               }
@@ -1461,8 +1541,11 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
             const midLineJsonMatch = /\{\s*["']?(?:title|gridMode|columns|items|functions|curves|shapes|boards|scene3d)["']?\s*:/.exec(
               line
             );
-            if (trimmed.startsWith("{") || midLineJsonMatch) {
-              const startBraceIdx = trimmed.startsWith("{")
+            const looksLikeJsonObjectLine =
+              JSON_OBJECT_LINE_REGEX.test(line) ||
+              (trimmed === "{" && Boolean(pendingFenceLine));
+            if (looksLikeJsonObjectLine || midLineJsonMatch) {
+              const startBraceIdx = looksLikeJsonObjectLine
                 ? (line.match(/^\s*/)?.[0].length ?? 0)
                 : midLineJsonMatch!.index;
               const prefixText = line.slice(0, startBraceIdx);
@@ -1481,14 +1564,17 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               } else if (startBraceIdx > 0 && !pendingFenceLine && !prefixText.trim()) {
                 rawEmitTextChunk(prefixText);
               }
+              const jsonSlice = line.slice(startBraceIdx);
+              const isStrictDoubleQuoted = /^\{\s*"/.test(jsonSlice);
               capturingJson = true;
               fencePrefix = pendingFenceLine;
               pendingFenceLine = "";
               jsonBuffer = "";
               jsonDepth = 0;
               jsonQuote = null;
+              jsonAllowSingleQuote = !isStrictDoubleQuoted;
               jsonEsc = false;
-              return feedJsonChars(line.slice(startBraceIdx));
+              return feedJsonChars(jsonSlice);
             }
 
             if (pendingFenceLine) {
@@ -1555,10 +1641,6 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
             if (capturingJson) {
               finalizeCapturedJson();
             }
-            if (pendingFenceLine) {
-              rawEmitTextChunk(pendingFenceLine);
-              pendingFenceLine = "";
-            }
             if (lineBuf) {
               const tail = lineBuf;
               lineBuf = "";
@@ -1569,21 +1651,34 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               if (capturingJson) {
                 finalizeCapturedJson();
               }
-              if (pendingFenceLine) {
-                rawEmitTextChunk(pendingFenceLine);
-                pendingFenceLine = "";
-              }
               if (leftover) {
                 if (!emitExtractedPayloads(leftover)) {
                   rawEmitTextChunk(leftover);
                 }
               }
             }
+            if (pendingFenceLine) {
+              rawEmitTextChunk(pendingFenceLine);
+              pendingFenceLine = "";
+            }
+          };
+
+          const flushEmotionPrefixBuffer = () => {
+            checkingRoundEmotionPrefix = false;
+            if (!emotionResolved) {
+              emotionResolved = true;
+            }
+            if (emotionPrefixBuffer) {
+              const buffered = emotionPrefixBuffer;
+              emotionPrefixBuffer = "";
+              emitTextChunk(buffered);
+            }
           };
 
           const processOutgoingText = (incoming: string) => {
             if (!incoming) return;
-            if (emotionResolved) {
+
+            if (!checkingRoundEmotionPrefix) {
               emitTextChunk(incoming);
               return;
             }
@@ -1600,37 +1695,50 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               if (prefixConst.startsWith(upper)) {
                 return;
               }
-              emotionResolved = true;
-              emitTextChunk(emotionPrefixBuffer);
-              emotionPrefixBuffer = "";
+              flushEmotionPrefixBuffer();
               return;
             }
 
             if (upper.startsWith(prefixConst)) {
-              const closeIdx = leadingTrimmed.indexOf("]]");
+              const doubleCloseIdx = leadingTrimmed.indexOf("]]");
+              const nlIdx = leadingTrimmed.indexOf("\n");
+              const singleCloseIdx =
+                doubleCloseIdx === -1 && nlIdx !== -1
+                  ? leadingTrimmed.slice(0, nlIdx).indexOf("]")
+                  : -1;
+
+              const closeIdx =
+                doubleCloseIdx !== -1
+                  ? doubleCloseIdx
+                  : singleCloseIdx;
+              const closeLen = doubleCloseIdx !== -1 ? 2 : 1;
+
               if (closeIdx === -1) {
-                if (leadingTrimmed.length > 160) {
-                  emotionResolved = true;
-                  emitTextChunk(emotionPrefixBuffer);
-                  emotionPrefixBuffer = "";
+                if (nlIdx !== -1 || leadingTrimmed.length > 160) {
+                  flushEmotionPrefixBuffer();
                 }
                 return;
               }
 
               const rawLabel = leadingTrimmed.slice(prefixConst.length, closeIdx);
-              const matched = matchEmotionOption(rawLabel);
-              if (matched) {
-                controller.enqueue(
-                  encoder.encode(
-                    `data: ${JSON.stringify({
-                      emotion: { id: matched.id, label: matched.label },
-                    })}\n\n`
-                  )
-                );
+              if (!emotionResolved) {
+                const matched = matchEmotionOption(rawLabel);
+                if (matched) {
+                  controller.enqueue(
+                    encoder.encode(
+                      `data: ${JSON.stringify({
+                        emotion: { id: matched.id, label: matched.label },
+                      })}\n\n`
+                    )
+                  );
+                }
               }
 
-              const rest = leadingTrimmed.slice(closeIdx + 2).replace(/^[ \t]*\r?\n?/, "");
+              const rest = leadingTrimmed
+                .slice(closeIdx + closeLen)
+                .replace(/^[ \t]*\r?\n?/, "");
               emotionResolved = true;
+              checkingRoundEmotionPrefix = false;
               emotionPrefixBuffer = "";
               if (rest) {
                 emitTextChunk(rest);
@@ -1638,133 +1746,330 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               return;
             }
 
-            emotionResolved = true;
-            emitTextChunk(emotionPrefixBuffer);
-            emotionPrefixBuffer = "";
+            flushEmotionPrefixBuffer();
           };
 
           emitStatus("thinking");
 
-          for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+          let toolRoundsUsed = 0;
+          let continuationHops = 0;
+          let recoveryHops = 0;
+          let disableToolsForNextAttempt = false;
+          let useMinimalThinkingForNextAttempt = false;
+
+          for (let iter = 0; iter < MAX_TOTAL_ITERATIONS; iter++) {
             actualRounds += 1;
-            const isFinalAllowedRound = round === MAX_TOOL_ROUNDS - 1;
-            if (round > 0) {
+            const isFinalAllowedRound = toolRoundsUsed >= MAX_TOOL_ROUNDS - 1;
+            const forceNoTools =
+              isFinalAllowedRound || disableToolsForNextAttempt;
+            disableToolsForNextAttempt = false;
+
+            if (iter > 0) {
               emitStatus("composing");
-            }
-
-            const { stream, model: resolvedModel } =
-              await generateChatStreamWithFallback({
-                contents: currentContents,
-                apiKey: customApiKey,
-                ...(pinnedModel ? { models: [pinnedModel] } : {}),
-                config: {
-                  systemInstruction,
-                  ...(isFinalAllowedRound ? {} : { tools }),
-                  thinkingConfig: {
-                    thinkingLevel: ThinkingLevel.LOW,
-                  },
-                },
-              });
-
-            if (resolvedModel) {
-              modelsUsedSet.add(resolvedModel);
-              if (!pinnedModel) {
-                pinnedModel = resolvedModel;
+              if (validEmotions.length > 0 && !emotionPrefixBuffer) {
+                checkingRoundEmotionPrefix = true;
               }
             }
 
-            const roundModelParts: any[] = [];
-            const roundFunctionCalls: any[] = [];
-            let roundPrompt = 0;
-            let roundCandidates = 0;
-            let roundThoughts = 0;
-            let roundCached = 0;
-            let roundTotal = 0;
+            const candidateModels = (() => {
+              const ordered = pinnedModel
+                ? [pinnedModel, ...TEXT_MODELS.filter((m) => m !== pinnedModel)]
+                : [...TEXT_MODELS];
+              const untried = ordered.filter((m) => !failedModels.has(m));
+              return untried.length > 0 ? untried : ordered;
+            })();
 
-            try {
-              for await (const chunk of stream) {
-                const c = chunk as GenerateContentResponse;
+            const thinkingLevel = useMinimalThinkingForNextAttempt
+              ? ThinkingLevel.MINIMAL
+              : ThinkingLevel.LOW;
+            useMinimalThinkingForNextAttempt = false;
 
-                if (c.usageMetadata) {
-                  roundPrompt = Math.max(
-                    roundPrompt,
-                    Number(c.usageMetadata.promptTokenCount) || 0
-                  );
-                  roundCandidates = Math.max(
-                    roundCandidates,
-                    Number(c.usageMetadata.candidatesTokenCount) || 0
-                  );
-                  roundThoughts = Math.max(
-                    roundThoughts,
-                    Number(c.usageMetadata.thoughtsTokenCount) || 0
-                  );
-                  roundCached = Math.max(
-                    roundCached,
-                    Number(c.usageMetadata.cachedContentTokenCount) || 0
-                  );
-                  roundTotal = Math.max(
-                    roundTotal,
-                    Number(c.usageMetadata.totalTokenCount) || 0
-                  );
+            let roundModelParts: any[] = [];
+            let roundFunctionCalls: any[] = [];
+            let roundRawText = "";
+            let roundFinishReason: FinishReason | string | undefined;
+            let roundStreamError: any = null;
+
+            const emittedCharsBeforeRound = emittedReplyChars;
+            const cardsBeforeRound = emittedAnyCard;
+
+            // Attempt stream consumption (and fall back cleanly across models if stream fails before emitting any content)
+            for (const modelCandidate of candidateModels) {
+              roundModelParts = [];
+              roundFunctionCalls = [];
+              roundRawText = "";
+              roundFinishReason = undefined;
+              roundStreamError = null;
+
+              let roundPrompt = 0;
+              let roundCandidates = 0;
+              let roundThoughts = 0;
+              let roundCached = 0;
+              let roundTotal = 0;
+
+              let resolvedModel = modelCandidate;
+              let stream: AsyncGenerator<GenerateContentResponse, any, any>;
+
+              try {
+                const streamResult = await generateChatStreamWithFallback({
+                  contents: currentContents,
+                  apiKey: customApiKey,
+                  models: [modelCandidate],
+                  config: {
+                    systemInstruction,
+                    tools,
+                    ...(forceNoTools
+                      ? {
+                          toolConfig: {
+                            functionCallingConfig: {
+                              mode: FunctionCallingConfigMode.NONE,
+                            },
+                          },
+                        }
+                      : {}),
+                    maxOutputTokens: 65536,
+                    thinkingConfig: {
+                      thinkingLevel,
+                    },
+                  },
+                });
+                stream = streamResult.stream;
+                if (streamResult.model) {
+                  resolvedModel = streamResult.model;
                 }
+              } catch (initErr: any) {
+                roundStreamError = initErr;
+                failedModels.add(modelCandidate);
+                continue;
+              }
 
-                const candidateParts = c.candidates?.[0]?.content?.parts;
-                if (Array.isArray(candidateParts) && candidateParts.length > 0) {
-                  for (const part of candidateParts) {
-                    const p = part as any;
-                    // Skip raw thought-only text parts so multi-round history stays compact
-                    // while preserving any part carrying functionCall or thoughtSignature.
-                    if (!p.thought || p.thoughtSignature || p.functionCall) {
-                      roundModelParts.push(part);
-                    }
-                    if (part.functionCall) {
-                      roundFunctionCalls.push(part.functionCall);
-                      if (part.functionCall.name) {
-                        toolsTriggeredSet.add(part.functionCall.name);
+              if (resolvedModel) {
+                modelsUsedSet.add(resolvedModel);
+                if (!pinnedModel || failedModels.has(pinnedModel)) {
+                  pinnedModel = resolvedModel;
+                }
+              }
+
+              try {
+                for await (const chunk of stream) {
+                  const c = chunk as GenerateContentResponse;
+
+                  if (c.usageMetadata) {
+                    roundPrompt = Math.max(
+                      roundPrompt,
+                      Number(c.usageMetadata.promptTokenCount) || 0
+                    );
+                    roundCandidates = Math.max(
+                      roundCandidates,
+                      Number(c.usageMetadata.candidatesTokenCount) || 0
+                    );
+                    roundThoughts = Math.max(
+                      roundThoughts,
+                      Number(c.usageMetadata.thoughtsTokenCount) || 0
+                    );
+                    roundCached = Math.max(
+                      roundCached,
+                      Number(c.usageMetadata.cachedContentTokenCount) || 0
+                    );
+                    roundTotal = Math.max(
+                      roundTotal,
+                      Number(c.usageMetadata.totalTokenCount) || 0
+                    );
+                  }
+
+                  const candidate = c.candidates?.[0];
+                  if (candidate?.finishReason) {
+                    roundFinishReason = candidate.finishReason;
+                  }
+
+                  const candidateParts = candidate?.content?.parts;
+                  if (Array.isArray(candidateParts) && candidateParts.length > 0) {
+                    for (const part of candidateParts) {
+                      const p = part as any;
+                      // Skip raw thought-only text parts so multi-round history stays compact
+                      // while preserving any part carrying functionCall or thoughtSignature.
+                      if (!p.thought || p.thoughtSignature || p.functionCall) {
+                        roundModelParts.push(part);
                       }
-                      const nextStatus = mapToolToStatus(part.functionCall.name);
+                      if (part.functionCall) {
+                        roundFunctionCalls.push(part.functionCall);
+                        if (part.functionCall.name) {
+                          toolsTriggeredSet.add(part.functionCall.name);
+                        }
+                        const nextStatus = mapToolToStatus(part.functionCall.name);
+                        if (nextStatus) emitStatus(nextStatus);
+                      }
+                    }
+                  } else if (
+                    Array.isArray(c.functionCalls) &&
+                    c.functionCalls.length > 0
+                  ) {
+                    for (const fc of c.functionCalls) {
+                      roundModelParts.push({ functionCall: fc });
+                      roundFunctionCalls.push(fc);
+                      if (fc.name) {
+                        toolsTriggeredSet.add(fc.name);
+                      }
+                      const nextStatus = mapToolToStatus(fc.name);
                       if (nextStatus) emitStatus(nextStatus);
                     }
                   }
-                } else if (
-                  Array.isArray(c.functionCalls) &&
-                  c.functionCalls.length > 0
-                ) {
-                  for (const fc of c.functionCalls) {
-                    roundModelParts.push({ functionCall: fc });
-                    roundFunctionCalls.push(fc);
-                    if (fc.name) {
-                      toolsTriggeredSet.add(fc.name);
-                    }
-                    const nextStatus = mapToolToStatus(fc.name);
-                    if (nextStatus) emitStatus(nextStatus);
+
+                  const rawText = c.text;
+                  const text = rawText ? stripEmojis(rawText) : "";
+                  if (text) {
+                    roundRawText += text;
+                    processOutgoingText(text);
                   }
                 }
 
-                const rawText = c.text;
-                const text = rawText ? stripEmojis(rawText) : "";
-                if (text) {
-                  processOutgoingText(text);
+                // Stream completed normally without throwing
+                break;
+              } catch (err: any) {
+                roundStreamError = err;
+                failedModels.add(modelCandidate);
+
+                const producedOutputThisRound =
+                  emittedReplyChars > emittedCharsBeforeRound ||
+                  emittedAnyCard !== cardsBeforeRound ||
+                  roundRawText.length > 0 ||
+                  roundFunctionCalls.length > 0;
+
+                if (!producedOutputThisRound && candidateModels.length > 1) {
+                  // Reset unconsumed prefix buffer only if no text was emitted yet
+                  if (emittedReplyChars === 0 && !emittedAnyCard) {
+                    emotionPrefixBuffer = "";
+                    checkingRoundEmotionPrefix = validEmotions.length > 0;
+                  }
+                  continue;
                 }
+
+                // Partial output was already emitted before stream error; break to check recovery
+                break;
+              } finally {
+                const roundOutput = roundCandidates + roundThoughts;
+                const effectiveRoundTotal = Math.max(
+                  roundPrompt + roundOutput,
+                  roundTotal
+                );
+                totalPromptTokens += roundPrompt;
+                totalCandidatesTokens += roundCandidates;
+                totalThoughtTokens += roundThoughts;
+                totalCachedTokens += roundCached;
+                totalSummedTokens += effectiveRoundTotal;
               }
-            } finally {
-              const roundOutput = roundCandidates + roundThoughts;
-              const effectiveRoundTotal = Math.max(
-                roundPrompt + roundOutput,
-                roundTotal
-              );
-              totalPromptTokens += roundPrompt;
-              totalCandidatesTokens += roundCandidates;
-              totalThoughtTokens += roundThoughts;
-              totalCachedTokens += roundCached;
-              totalSummedTokens += effectiveRoundTotal;
+            }
+
+            if (roundStreamError) {
+              const hasPartialOutput =
+                roundRawText.trim().length > 0 || emittedReplyChars > 0;
+              if (hasPartialOutput && recoveryHops < MAX_RECOVERY_HOPS) {
+                recoveryHops += 1;
+                disableToolsForNextAttempt = true;
+                if (roundRawText.trim().length > 0) {
+                  currentContents.push({
+                    role: "model",
+                    parts: [{ text: roundRawText }],
+                  });
+                  currentContents.push({
+                    role: "user",
+                    parts: [
+                      {
+                        text:
+                          language === "en"
+                            ? "The stream was interrupted. Continue seamlessly from the exact point where you stopped without repeating prior text and without calling any tools or outputting [[EMOTION:...]]."
+                            : "ข้อความขาดช่วงกลางคัน กรุณาเขียนต่อจากจุดที่ค้างไว้อย่างต่อเนื่องทันทีโดยไม่ต้องทวนข้อความเดิม ห้ามเรียกใช้เครื่องมือ และไม่ต้องพิมพ์ [[EMOTION:...]] อีก",
+                      },
+                    ],
+                  });
+                }
+                continue;
+              }
+              throw roundStreamError;
             }
 
             if (roundFunctionCalls.length === 0) {
+              const needsMaxTokensContinuation =
+                roundFinishReason === FinishReason.MAX_TOKENS ||
+                roundFinishReason === FinishReason.CONTINUATION;
+
+              const isRecoverableToolOrTruncStop =
+                roundFinishReason === FinishReason.MALFORMED_FUNCTION_CALL ||
+                roundFinishReason === FinishReason.UNEXPECTED_TOOL_CALL ||
+                roundFinishReason === FinishReason.TOO_MANY_TOOL_CALLS ||
+                roundFinishReason === FinishReason.MISSING_THOUGHT_SIGNATURE ||
+                roundFinishReason === FinishReason.MALFORMED_RESPONSE ||
+                (roundRawText.trim().length === 0 &&
+                  emittedAnyCard === cardsBeforeRound);
+
+              if (
+                needsMaxTokensContinuation &&
+                continuationHops < MAX_CONTINUATION_HOPS
+              ) {
+                continuationHops += 1;
+                disableToolsForNextAttempt = forceNoTools;
+
+                if (roundRawText.trim().length > 0) {
+                  currentContents.push({
+                    role: "model",
+                    parts: [{ text: roundRawText }],
+                  });
+                  currentContents.push({
+                    role: "user",
+                    parts: [
+                      {
+                        text:
+                          language === "en"
+                            ? "Continue seamlessly from the exact character where you stopped. Do not repeat earlier sentences and do not output [[EMOTION:...]] again."
+                            : "พิมพ์ต่อจากประโยคหรือตัวอักษรล่าสุดที่ค้างไว้ให้จบสมบูรณ์ทันที ห้ามพูดซ้ำข้อความที่ตอบไปแล้ว และไม่ต้องพิมพ์ [[EMOTION:...]] ซ้ำ",
+                      },
+                    ],
+                  });
+                } else {
+                  // Thinking tokens exhausted budget before visible text arrived
+                  useMinimalThinkingForNextAttempt = true;
+                }
+                continue;
+              }
+
+              if (
+                isRecoverableToolOrTruncStop &&
+                recoveryHops < MAX_RECOVERY_HOPS
+              ) {
+                recoveryHops += 1;
+                disableToolsForNextAttempt = true;
+
+                if (roundRawText.trim().length > 0) {
+                  currentContents.push({
+                    role: "model",
+                    parts: [{ text: roundRawText }],
+                  });
+                  currentContents.push({
+                    role: "user",
+                    parts: [
+                      {
+                        text:
+                          language === "en"
+                            ? "Continue your answer in clear plain Markdown directly from where you left off without calling tools, without repeating previous text, and without [[EMOTION:...]]."
+                            : "กรุณาตอบต่อในรูปแบบข้อความ Markdown ที่อ่านง่ายจากจุดที่ค้างไว้ทันที โดยไม่ต้องเรียกใช้เครื่องมือ ไม่ต้องทวนข้อความเดิม และไม่ต้องพิมพ์ [[EMOTION:...]]",
+                      },
+                    ],
+                  });
+                } else if (pinnedModel) {
+                  // Retry cleanly on another model if current model produced 0 text
+                  failedModels.add(pinnedModel);
+                  pinnedModel = null;
+                }
+                continue;
+              }
+
               break;
             }
 
+            toolRoundsUsed += 1;
+
             // Execute each tool call and stream card payloads immediately when generated
+            const toolCallSeedBase = `${Date.now()}-${iter}`;
             const functionResponseParts = await Promise.all(
               roundFunctionCalls.map(async (fc, fcIdx) => {
               if (fc.name === "calculate_math") {
@@ -1791,9 +2096,10 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               if (fc.name === "render_mistake_review") {
                 const normalizedReview = normalizeMistakeReviewToolArgs(
                   fc.args,
-                  `${Date.now()}-${round}-${fcIdx}`
+                  `${toolCallSeedBase}-${fcIdx}`
                 );
                 if (normalizedReview) {
+                  emittedAnyCard = true;
                   controller.enqueue(
                     encoder.encode(
                       `data: ${JSON.stringify({ mistakeReview: normalizedReview })}\n\n`
@@ -1828,11 +2134,12 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               if (fc.name === "render_data_table") {
                 const normalized = normalizeTableToolArgs(
                   fc.args,
-                  `${Date.now()}-${round}-${fcIdx}`
+                  `${toolCallSeedBase}-${fcIdx}`
                 );
                 if (normalized) {
                   const mistakeReview = tryConvertTableToMistakeReview(normalized);
                   if (mistakeReview) {
+                    emittedAnyCard = true;
                     controller.enqueue(
                       encoder.encode(
                         `data: ${JSON.stringify({ mistakeReview })}\n\n`
@@ -1851,6 +2158,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
                     };
                   }
 
+                  emittedAnyCard = true;
                   controller.enqueue(
                     encoder.encode(
                       `data: ${JSON.stringify({ table: normalized })}\n\n`
@@ -1886,9 +2194,10 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               if (fc.name === "render_math_canvas") {
                 const normalizedCanvas = normalizeMathCanvasToolArgs(
                   fc.args,
-                  `${Date.now()}-${round}-${fcIdx}`
+                  `${toolCallSeedBase}-${fcIdx}`
                 );
                 if (normalizedCanvas) {
+                  emittedAnyCard = true;
                   controller.enqueue(
                     encoder.encode(
                       `data: ${JSON.stringify({ canvas: normalizedCanvas })}\n\n`
@@ -1940,11 +2249,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
             });
           }
 
-          if (!emotionResolved && emotionPrefixBuffer) {
-            emitTextChunk(emotionPrefixBuffer);
-            emotionPrefixBuffer = "";
-          }
-
+          flushEmotionPrefixBuffer();
           flushTextFilter();
 
           controller.enqueue(encoder.encode("data: [DONE]\n\n"));
@@ -1980,6 +2285,16 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
           controller.close();
         } catch (streamErr: any) {
           console.warn("Chat streaming fallback exhausted:", streamErr?.message || streamErr);
+          try {
+            if (emotionPrefixBuffer) {
+              const buffered = emotionPrefixBuffer;
+              emotionPrefixBuffer = "";
+              emitTextChunk(buffered);
+            }
+            flushTextFilter();
+          } catch {
+            // ignore flush errors during error cleanup
+          }
           const errMessage =
             streamErr?.message ||
             (language === "en"

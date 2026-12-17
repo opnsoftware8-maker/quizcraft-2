@@ -1,8 +1,29 @@
 // Notification & Visitor Identification Helpers for QuizCraft / OpenSolver
 // Preserves silent email alerts (/api/notify) without local visit-history UI caching
 
+import { auth } from "@/lib/firebase";
+
 const VISITOR_ID_KEY = "quizcraft_visitor_uid";
 const USER_NAME_KEY = "quizcraft_student_name";
+
+async function buildNotifyHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (typeof window === "undefined") return headers;
+  try {
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      const idToken = await currentUser.getIdToken();
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
+    }
+  } catch {
+    // Ignore transient auth token read failures
+  }
+  return headers;
+}
 
 export function getStoredUserName(): string {
   if (typeof window === "undefined") return "";
@@ -43,7 +64,7 @@ export async function notifyPageVisit(userLabel?: string): Promise<void> {
 
     await fetch("/api/notify", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await buildNotifyHeaders(),
       body: JSON.stringify({
         eventType: "visit",
         userName,
@@ -68,7 +89,7 @@ export async function notifyUserAction(actionDetails: string, customName?: strin
 
     const res = await fetch("/api/notify", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await buildNotifyHeaders(),
       body: JSON.stringify({
         eventType: "exam_started",
         userName,
@@ -93,7 +114,7 @@ export async function notifySummaryStarted(actionDetails?: string): Promise<void
 
     await fetch("/api/notify", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await buildNotifyHeaders(),
       body: JSON.stringify({
         eventType: "summary_started",
         userName,
@@ -116,7 +137,7 @@ export async function notifyExamStarted(actionDetails?: string): Promise<void> {
 
     await fetch("/api/notify", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await buildNotifyHeaders(),
       body: JSON.stringify({
         eventType: "exam_started",
         userName,
@@ -145,7 +166,7 @@ export async function sendUserFeedback(feedbackMessage: string): Promise<{
 
   const res = await fetch("/api/notify", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: await buildNotifyHeaders(),
     body: JSON.stringify({
       eventType: "feedback",
       userName,

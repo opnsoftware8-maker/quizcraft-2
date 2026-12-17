@@ -67,21 +67,27 @@ export async function POST(req: NextRequest) {
     }
 
     const verifiedUser = await verifyFirebaseIdToken(bearerMatch[1]);
-    if (!verifiedUser) {
+    if (!verifiedUser || !verifiedUser.emailVerified) {
       const deniedCtx = await resolveRequestAuditContext(req, headerCustomKey);
       await recordAndNotifyAiUsage({
         context: deniedCtx,
         endpoint: "tts-gemini",
-        outcome: "blocked_401",
+        outcome: !verifiedUser ? "blocked_401" : "blocked_403",
         voiceStats: {
-          httpStatus: 401,
-          denyReason: "Invalid or expired Firebase ID token",
+          httpStatus: !verifiedUser ? 401 : 403,
+          denyReason: !verifiedUser
+            ? "Invalid or expired Firebase ID token"
+            : "Unverified Firebase email address",
         },
         sendEmail: true,
       });
       return NextResponse.json(
-        { error: "เซสชันการเข้าสู่ระบบไม่ถูกต้องหรือหมดอายุ กรุณาเข้าสู่ระบบใหม่" },
-        { status: 401 }
+        {
+          error: !verifiedUser
+            ? "เซสชันการเข้าสู่ระบบไม่ถูกต้องหรือหมดอายุ กรุณาเข้าสู่ระบบใหม่"
+            : "บัญชีของคุณยังไม่ได้ยืนยันอีเมล กรุณายืนยันอีเมลก่อนใช้งาน",
+        },
+        { status: !verifiedUser ? 401 : 403 }
       );
     }
 

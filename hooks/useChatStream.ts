@@ -44,12 +44,18 @@ type ApiChatFilePayload = {
 };
 
 function toApiFiles(
-  files?: ChatUploadedFile[]
+  files?: ChatUploadedFile[],
+  includeBinaryData = true
 ): ApiChatFilePayload[] | undefined {
   if (!files || files.length === 0) return undefined;
   return files.map((f) => {
-    let base64Data = f.base64Data;
-    if (!base64Data && f.kind === "image" && f.previewUrl?.startsWith("data:")) {
+    let base64Data = includeBinaryData ? f.base64Data : undefined;
+    if (
+      includeBinaryData &&
+      !base64Data &&
+      f.kind === "image" &&
+      f.previewUrl?.startsWith("data:")
+    ) {
       const commaIdx = f.previewUrl.indexOf(",");
       if (commaIdx >= 0) {
         base64Data = f.previewUrl.slice(commaIdx + 1);
@@ -61,6 +67,80 @@ function toApiFiles(
       kind: f.kind,
       ...(base64Data ? { base64Data } : {}),
       ...(f.textContent !== undefined ? { textContent: f.textContent } : {}),
+    };
+  });
+}
+
+const MAX_HISTORY_BASE64_BUDGET = 8_000_000;
+
+function formatMessageTextForApi(m: ChatMessage): string {
+  const parts: string[] = [];
+  const base = (m.apiContent || m.content).trim();
+  if (base) parts.push(base);
+  if (m.mistakeReviews && m.mistakeReviews.length > 0) {
+    parts.push(
+      m.mistakeReviews
+        .map((r) => `[Mistake Review: ${r.title}]\n${mistakeReviewToPlainText(r)}`)
+        .join("\n\n")
+    );
+  }
+  if (m.tables && m.tables.length > 0) {
+    parts.push(
+      m.tables.map((t) => `[Table: ${t.title}]\n${tableToTsv(t)}`).join("\n\n")
+    );
+  }
+  if (m.canvases && m.canvases.length > 0) {
+    parts.push(
+      m.canvases
+        .map(
+          (c) =>
+            `[Graph Canvas: ${c.title} (${c.gridMode}, X:[${c.xMin},${c.xMax}], Y:[${c.yMin},${c.yMax}])]`
+        )
+        .join("\n")
+    );
+  }
+  return parts.join("\n\n");
+}
+
+function buildHistoryForApi(
+  rawMessages: ChatMessage[]
+): Array<{
+  role: "user" | "assistant";
+  content: string;
+  files?: ApiChatFilePayload[];
+}> {
+  const eligible = rawMessages.filter(
+    (m) =>
+      m.status !== "error" &&
+      (formatMessageTextForApi(m).trim().length > 0 ||
+        Boolean(m.uploadedFiles && m.uploadedFiles.length > 0))
+  );
+
+  // Allocate base64 budget from newest message backwards so the current/recent turn
+  // always retains full image/PDF data without hitting payload limits on long chats.
+  let remainingBase64Budget = MAX_HISTORY_BASE64_BUDGET;
+  const includeBinaryFlags = new Array<boolean>(eligible.length).fill(false);
+
+  for (let i = eligible.length - 1; i >= 0; i--) {
+    const files = eligible[i].uploadedFiles;
+    if (!files || files.length === 0) continue;
+    const candidateFiles = toApiFiles(files, true) || [];
+    const totalChars = candidateFiles.reduce(
+      (sum, f) => sum + (f.base64Data?.length || 0),
+      0
+    );
+    if (i === eligible.length - 1 || totalChars <= remainingBase64Budget) {
+      includeBinaryFlags[i] = true;
+      remainingBase64Budget = Math.max(0, remainingBase64Budget - totalChars);
+    }
+  }
+
+  return eligible.map((m, idx) => {
+    const files = toApiFiles(m.uploadedFiles, includeBinaryFlags[idx]);
+    return {
+      role: m.role,
+      content: formatMessageTextForApi(m),
+      ...(files ? { files } : {}),
     };
   });
 }
@@ -289,18 +369,25 @@ export function useChatStream({
         }
       };
 
+      const commitMessagesSync = (
+        updater: (prev: ChatMessage[]) => ChatMessage[]
+      ): ChatMessage[] => {
+        const next = updater(messagesRef.current);
+        messagesRef.current = next;
+        setMessages(next);
+        return next;
+      };
+
       const updateTargetStage = (stage: ThinkingStage) => {
         if (currentStage === stage) return;
         currentStage = stage;
-        setMessages((prev) => {
-          const next = prev.map((m) =>
+        commitMessagesSync((prev) =>
+          prev.map((m) =>
             m.id === targetAiId && m.status === "streaming"
               ? { ...m, thinkingStage: stage }
               : m
-          );
-          messagesRef.current = next;
-          return next;
-        });
+          )
+        );
       };
 
       stageTimer1 = window.setTimeout(() => {
@@ -318,9 +405,9 @@ export function useChatStream({
       const updateTargetContent = (
         content: string,
         status: ChatMessage["status"]
-      ) => {
-        setMessages((prev) => {
-          const next = prev.map((m) =>
+      ): ChatMessage[] =>
+        commitMessagesSync((prev) =>
+          prev.map((m) =>
             m.id === targetAiId
               ? {
                   ...m,
@@ -345,11 +432,8 @@ export function useChatStream({
                     : {}),
                 }
               : m
-          );
-          messagesRef.current = next;
-          return next;
-        });
-      };
+          )
+        );
 
       const applyEmotionToTarget = (emotion: {
         id: string;
@@ -357,8 +441,8 @@ export function useChatStream({
         image: string;
       }) => {
         selectedEmotion = emotion;
-        setMessages((prev) => {
-          const next = prev.map((m) =>
+        commitMessagesSync((prev) =>
+          prev.map((m) =>
             m.id === targetAiId
               ? {
                   ...m,
@@ -367,29 +451,25 @@ export function useChatStream({
                   emotionImage: emotion.image,
                 }
               : m
-          );
-          messagesRef.current = next;
-          return next;
-        });
+          )
+        );
       };
 
       const appendTableToTarget = (table: StructuredTableData) => {
         accumulatedTables = [...accumulatedTables, table];
-        setMessages((prev) => {
-          const next = prev.map((m) =>
+        commitMessagesSync((prev) =>
+          prev.map((m) =>
             m.id === targetAiId
               ? { ...m, tables: accumulatedTables, thinkingStage: currentStage }
               : m
-          );
-          messagesRef.current = next;
-          return next;
-        });
+          )
+        );
       };
 
       const appendMistakeReviewToTarget = (review: MistakeReviewData) => {
         accumulatedMistakeReviews = [...accumulatedMistakeReviews, review];
-        setMessages((prev) => {
-          const next = prev.map((m) =>
+        commitMessagesSync((prev) =>
+          prev.map((m) =>
             m.id === targetAiId
               ? {
                   ...m,
@@ -397,38 +477,67 @@ export function useChatStream({
                   thinkingStage: currentStage,
                 }
               : m
-          );
-          messagesRef.current = next;
-          return next;
-        });
+          )
+        );
       };
 
       const appendCanvasToTarget = (canvas: MathCanvasData) => {
         accumulatedCanvases = [...accumulatedCanvases, canvas];
-        setMessages((prev) => {
-          const next = prev.map((m) =>
+        commitMessagesSync((prev) =>
+          prev.map((m) =>
             m.id === targetAiId
               ? { ...m, canvases: accumulatedCanvases, thinkingStage: currentStage }
               : m
-          );
-          messagesRef.current = next;
-          return next;
-        });
+          )
+        );
       };
 
       const dripPromise = new Promise<void>((resolve) => {
         let rafId: number | null = null;
+        let fallbackIntervalId: number | null = null;
+        let resolved = false;
         let lastFrameTs = performance.now();
         let lastCommitTs = performance.now();
         let streamFinishedAt: number | null = null;
         let currentRate = 68; // graphemes per second (smoothly eased)
         let carry = 0;
 
+        const finishDrip = () => {
+          if (resolved) return;
+          resolved = true;
+          if (rafId !== null) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+          if (fallbackIntervalId !== null) {
+            window.clearInterval(fallbackIntervalId);
+            fallbackIntervalId = null;
+          }
+          if (typeof document !== "undefined") {
+            document.removeEventListener("visibilitychange", onVisibilityOrInterval);
+          }
+          clearStageTimers();
+          resolve();
+        };
+
+        const flushAllRemainingGraphemes = (now: number) => {
+          const backlog = pendingGraphemes.length - readOffset;
+          if (backlog > 0) {
+            const sliceText = pendingGraphemes.slice(readOffset).join("");
+            pendingGraphemes = [];
+            readOffset = 0;
+            carry = 0;
+            accumulatedText += sliceText;
+            lastCommitTs = now;
+            updateTargetContent(accumulatedText, "streaming");
+          }
+        };
+
         const step = (now: number) => {
+          if (resolved) return;
+
           if (controller.signal.aborted) {
-            if (rafId !== null) cancelAnimationFrame(rafId);
-            clearStageTimers();
-            resolve();
+            finishDrip();
             return;
           }
 
@@ -436,29 +545,26 @@ export function useChatStream({
             streamFinishedAt = now;
           }
 
-          const dt = Math.min(0.05, Math.max(0.004, (now - lastFrameTs) / 1000));
+          const dt = Math.min(0.08, Math.max(0.004, (now - lastFrameTs) / 1000));
           lastFrameTs = now;
 
           const backlog = pendingGraphemes.length - readOffset;
+          const isHidden =
+            typeof document !== "undefined" && document.hidden === true;
 
           if (backlog > 0) {
             const forceFlushAll =
-              streamFinished &&
-              streamFinishedAt !== null &&
-              now - streamFinishedAt >= 600;
+              (streamFinished &&
+                (isHidden ||
+                  (streamFinishedAt !== null && now - streamFinishedAt >= 260))) ||
+              isHidden;
 
             if (forceFlushAll) {
-              const sliceText = pendingGraphemes.slice(readOffset).join("");
-              pendingGraphemes = [];
-              readOffset = 0;
-              carry = 0;
-              accumulatedText += sliceText;
-              lastCommitTs = now;
-              updateTargetContent(accumulatedText, "streaming");
+              flushAllRemainingGraphemes(now);
             } else {
               const targetRate = streamFinished
-                ? Math.max(220, backlog * 8)
-                : 68 + Math.min(240, Math.sqrt(backlog) * 13.5);
+                ? Math.max(260, backlog * 10)
+                : 68 + Math.min(260, Math.sqrt(backlog) * 14);
               currentRate += (targetRate - currentRate) * Math.min(1, dt * 8);
               carry += currentRate * dt;
 
@@ -488,14 +594,47 @@ export function useChatStream({
           }
 
           if (streamFinished && pendingGraphemes.length - readOffset === 0) {
-            clearStageTimers();
-            resolve();
+            finishDrip();
             return;
           }
 
           rafId = requestAnimationFrame(step);
         };
 
+        const onVisibilityOrInterval = () => {
+          if (resolved) return;
+          const now = performance.now();
+          if (controller.signal.aborted) {
+            finishDrip();
+            return;
+          }
+          if (streamFinished && streamFinishedAt === null) {
+            streamFinishedAt = now;
+          }
+          const isHidden =
+            typeof document !== "undefined" && document.hidden === true;
+          // If tab is hidden or rAF has been stalled > 140ms, step manually
+          if (
+            isHidden ||
+            (streamFinished &&
+              streamFinishedAt !== null &&
+              now - streamFinishedAt >= 260) ||
+            now - lastFrameTs >= 140
+          ) {
+            if (isHidden || streamFinished) {
+              flushAllRemainingGraphemes(now);
+              if (streamFinished) {
+                finishDrip();
+                return;
+              }
+            }
+          }
+        };
+
+        if (typeof document !== "undefined") {
+          document.addEventListener("visibilitychange", onVisibilityOrInterval);
+        }
+        fallbackIntervalId = window.setInterval(onVisibilityOrInterval, 120);
         rafId = requestAnimationFrame(step);
       });
 
@@ -545,9 +684,8 @@ export function useChatStream({
           }
           streamFinished = true;
           await dripPromise;
-          updateTargetContent(errMsg, "error");
+          const snapshotMessages = updateTargetContent(errMsg, "error");
           if (chatIdForPersist && activeChatIdRef.current === chatIdForPersist) {
-            const snapshotMessages = messagesRef.current;
             commitBrowserChats((prev) =>
               prev.map((c) =>
                 c.id === chatIdForPersist
@@ -562,6 +700,7 @@ export function useChatStream({
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let sseBuffer = "";
+        let receivedDoneEvent = false;
 
         const processSseEvent = (evt: string) => {
           const lines = evt.split(/\r?\n/);
@@ -570,6 +709,7 @@ export function useChatStream({
             const payload = line.slice(5).trim();
             if (!payload) continue;
             if (payload === "[DONE]") {
+              receivedDoneEvent = true;
               streamFinished = true;
               continue;
             }
@@ -678,10 +818,14 @@ export function useChatStream({
         await dripPromise;
 
         if (!controller.signal.aborted) {
-          const completeText =
+          const rawComplete =
             rawServerText.length >= accumulatedText.length
               ? rawServerText
               : accumulatedText;
+          const completeText = rawComplete.replace(
+            /^\s*\[\[EMOTION:[^\]\n]{1,80}\]\]\s*/i,
+            ""
+          );
           const recovered = extractLeakedToolPayloadsFromText(
             completeText,
             targetAiId
@@ -705,22 +849,35 @@ export function useChatStream({
             accumulatedTables.length > 0 ||
             accumulatedMistakeReviews.length > 0 ||
             accumulatedCanvases.length > 0;
-          const finalText =
-            sanitizedAccumulated ||
-            (accumulatedTables.length > 0 ||
-            accumulatedMistakeReviews.length > 0 ||
-            accumulatedCanvases.length > 0
-              ? ""
-              : language === "en"
-                ? "No response received. Please try again."
-                : "ไม่ได้รับข้อความตอบกลับ กรุณากดลองใหม่อีกครั้ง");
-          const finalStatus: ChatMessage["status"] = hasAnyOutput
-            ? "done"
-            : "error";
-          updateTargetContent(finalText, finalStatus);
+
+          let finalText: string;
+          let finalStatus: ChatMessage["status"];
+
+          if (!receivedDoneEvent) {
+            const interruptedNote =
+              language === "en"
+                ? "(Connection interrupted before the reply finished. Please click Retry.)"
+                : "(การเชื่อมต่อขาดช่วงก่อนได้รับคำตอบครบ กดปุ่มลองใหม่ได้ทันที)";
+            finalText = sanitizedAccumulated
+              ? `${sanitizedAccumulated}\n\n${interruptedNote}`
+              : interruptedNote;
+            finalStatus = "error";
+          } else {
+            finalText =
+              sanitizedAccumulated ||
+              (accumulatedTables.length > 0 ||
+              accumulatedMistakeReviews.length > 0 ||
+              accumulatedCanvases.length > 0
+                ? ""
+                : language === "en"
+                  ? "No response received. Please try again."
+                  : "ไม่ได้รับข้อความตอบกลับ กรุณากดลองใหม่อีกครั้ง");
+            finalStatus = hasAnyOutput ? "done" : "error";
+          }
+
+          const snapshotMessages = updateTargetContent(finalText, finalStatus);
 
           if (chatIdForPersist && activeChatIdRef.current === chatIdForPersist) {
-            const snapshotMessages = messagesRef.current;
             const now = Date.now();
             commitBrowserChats((prev) =>
               prev.map((c) =>
@@ -792,12 +949,11 @@ export function useChatStream({
           rawServerText.length >= accumulatedText.length
             ? rawServerText
             : accumulatedText;
-        updateTargetContent(
+        const snapshotMessages = updateTargetContent(
           partialText ? `${partialText}\n\n${message}` : message,
           "error"
         );
         if (chatIdForPersist && activeChatIdRef.current === chatIdForPersist) {
-          const snapshotMessages = messagesRef.current;
           commitBrowserChats((prev) =>
             prev.map((c) =>
               c.id === chatIdForPersist
@@ -977,57 +1133,10 @@ export function useChatStream({
         }
       }
 
-      const formatMsgForHistory = (m: ChatMessage) => {
-        const parts: string[] = [];
-        const base = (m.apiContent || m.content).trim();
-        if (base) parts.push(base);
-        if (m.mistakeReviews && m.mistakeReviews.length > 0) {
-          parts.push(
-            m.mistakeReviews
-              .map((r) => `[Mistake Review: ${r.title}]\n${mistakeReviewToPlainText(r)}`)
-              .join("\n\n")
-          );
-        }
-        if (m.tables && m.tables.length > 0) {
-          parts.push(
-            m.tables.map((t) => `[Table: ${t.title}]\n${tableToTsv(t)}`).join("\n\n")
-          );
-        }
-        if (m.canvases && m.canvases.length > 0) {
-          parts.push(
-            m.canvases
-              .map((c) => `[Graph Canvas: ${c.title} (${c.gridMode}, X:[${c.xMin},${c.xMax}], Y:[${c.yMin},${c.yMax}])]`)
-              .join("\n")
-          );
-        }
-        return parts.join("\n\n");
-      };
-
-      const apiFiles = toApiFiles(uploadedFiles);
-
-      const historyForApi = [
-        ...messagesRef.current
-          .slice(0, -2)
-          .filter(
-            (m) =>
-              m.status !== "error" &&
-              (formatMsgForHistory(m).trim().length > 0 ||
-                Boolean(m.uploadedFiles && m.uploadedFiles.length > 0))
-          )
-          .map((m) => {
-            const files = toApiFiles(m.uploadedFiles);
-            return {
-              role: m.role,
-              content: formatMsgForHistory(m),
-              ...(files ? { files } : {}),
-            };
-          }),
-        {
-          role: "user" as const,
-          content: apiContent,
-          ...(apiFiles ? { files: apiFiles } : {}),
-        },
-      ];
+      const historyForApi = buildHistoryForApi([
+        ...messagesRef.current.slice(0, -2),
+        userMsg,
+      ]);
 
       await streamAssistantReply(aiMsgId, historyForApi, chatId, false);
     },
@@ -1045,75 +1154,32 @@ export function useChatStream({
       const targetMsg = current[targetIndex];
       const wasPreviousError = targetMsg.status === "error";
 
-      const formatMsgForHistory = (m: ChatMessage) => {
-        const parts: string[] = [];
-        const base = (m.apiContent || m.content).trim();
-        if (base) parts.push(base);
-        if (m.mistakeReviews && m.mistakeReviews.length > 0) {
-          parts.push(
-            m.mistakeReviews
-              .map((r) => `[Mistake Review: ${r.title}]\n${mistakeReviewToPlainText(r)}`)
-              .join("\n\n")
-          );
-        }
-        if (m.tables && m.tables.length > 0) {
-          parts.push(
-            m.tables.map((t) => `[Table: ${t.title}]\n${tableToTsv(t)}`).join("\n\n")
-          );
-        }
-        if (m.canvases && m.canvases.length > 0) {
-          parts.push(
-            m.canvases
-              .map((c) => `[Graph Canvas: ${c.title} (${c.gridMode}, X:[${c.xMin},${c.xMax}], Y:[${c.yMin},${c.yMax}])]`)
-              .join("\n")
-          );
-        }
-        return parts.join("\n\n");
-      };
-
-      const historyUpToPrompt = current
-        .slice(0, targetIndex)
-        .filter(
-          (m) =>
-            m.status !== "error" &&
-            (formatMsgForHistory(m).trim().length > 0 ||
-              Boolean(m.uploadedFiles && m.uploadedFiles.length > 0))
-        )
-        .map((m) => {
-          const files = toApiFiles(m.uploadedFiles);
-          return {
-            role: m.role,
-            content: formatMsgForHistory(m),
-            ...(files ? { files } : {}),
-          };
-        });
+      const historyUpToPrompt = buildHistoryForApi(current.slice(0, targetIndex));
 
       if (historyUpToPrompt.length === 0) return;
 
       const currentPersona = activePersonaRef.current;
-      setMessages((prev) => {
-        const next = prev.map((m) =>
-          m.id === aiMessageId
-            ? {
-                ...m,
-                content: "",
-                tables: undefined,
-                mistakeReviews: undefined,
-                canvases: undefined,
-                emotionId: undefined,
-                emotionLabel: undefined,
-                emotionImage: undefined,
-                personaId: currentPersona ? currentPersona.id : "",
-                personaName: currentPersona ? currentPersona.name : "",
-                thinkingStage: "analyzing" as const,
-                status: "streaming" as const,
-                feedback: null,
-              }
-            : m
-        );
-        messagesRef.current = next;
-        return next;
-      });
+      const nextMessages = current.map((m) =>
+        m.id === aiMessageId
+          ? {
+              ...m,
+              content: "",
+              tables: undefined,
+              mistakeReviews: undefined,
+              canvases: undefined,
+              emotionId: undefined,
+              emotionLabel: undefined,
+              emotionImage: undefined,
+              personaId: currentPersona ? currentPersona.id : "",
+              personaName: currentPersona ? currentPersona.name : "",
+              thinkingStage: "analyzing" as const,
+              status: "streaming" as const,
+              feedback: null,
+            }
+          : m
+      );
+      messagesRef.current = nextMessages;
+      setMessages(nextMessages);
 
       await streamAssistantReply(
         aiMessageId,

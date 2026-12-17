@@ -4,6 +4,7 @@ import { generateContentWithMeta, isMissingGeminiKeyError } from "@/lib/gemini";
 import {
   resolveRequestAuditContext,
   recordAndNotifyAiUsage,
+  requireAuthenticatedAiRequest,
 } from "@/lib/server-usage-audit";
 
 const MAX_GREETINGS_PER_REQUEST = 1000;
@@ -119,6 +120,16 @@ function parseGreetingsPayload(responseText: string): string[] {
 
 export async function POST(req: NextRequest) {
   try {
+    const headerApiKey = req.headers.get("x-gemini-api-key") || undefined;
+    const authCheck = await requireAuthenticatedAiRequest(
+      req,
+      "generate-persona-greetings",
+      headerApiKey
+    );
+    if (!authCheck.ok) {
+      return authCheck.response;
+    }
+
     const body = await req.json();
     const personaName =
       typeof body?.personaName === "string"
@@ -130,7 +141,9 @@ export async function POST(req: NextRequest) {
         : "";
     const language = body?.language === "en" ? "en" : "th";
     const customApiKey: string | undefined =
-      body?.customApiKey || req.headers.get("x-gemini-api-key") || undefined;
+      (typeof body?.customApiKey === "string" && body.customApiKey.trim()) ||
+      headerApiKey ||
+      undefined;
     const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
     const previousGreetings: string[] = Array.isArray(body?.previousGreetings)

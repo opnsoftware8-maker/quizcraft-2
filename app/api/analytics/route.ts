@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
+import { requireVerifiedFirebaseUser } from "@/lib/server-firebase-auth";
+import { isVoiceOwnerAdmin } from "@/lib/voice-access";
 
 // Path for persistence in temporary directory to survive hot reloads
 const CACHE_FILE = path.join("/tmp", "quizcraft_real_analytics.json");
+const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+const MAX_UNIQUE_VISITORS = 10000;
+const MAX_ACTIVE_SESSIONS = 2000;
+const MAX_DAILY_LOG_DAYS = 90;
+const MAX_DAILY_UNIQUE_VISITORS = 5000;
+const ALLOWED_ACTION_NAMES = new Set(["quiz", "summary", "flashcard", "subjective"]);
 
 interface SessionEntry {
   visitorId: string;
@@ -219,7 +227,24 @@ function buildClientPayload(store: StoredAnalytics) {
   };
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const authCheck = await requireVerifiedFirebaseUser(req);
+  if (!authCheck.ok) {
+    return NextResponse.json(
+      { error: authCheck.error, code: authCheck.code },
+      { status: authCheck.status }
+    );
+  }
+  if (!isVoiceOwnerAdmin(authCheck.user)) {
+    return NextResponse.json(
+      {
+        error: "เฉพาะผู้ดูแลระบบเท่านั้นที่สามารถดูสถิติระบบได้",
+        code: "ADMIN_REQUIRED",
+      },
+      { status: 403 }
+    );
+  }
+
   const store = initAnalyticsStore();
   const payload = buildClientPayload(store);
   return NextResponse.json(payload);
@@ -227,15 +252,31 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const authCheck = await requireVerifiedFirebaseUser(req);
+    if (!authCheck.ok) {
+      return NextResponse.json(
+        { error: authCheck.error, code: authCheck.code },
+        { status: authCheck.status }
+      );
+    }
+
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+
     const store = initAnalyticsStore();
-    const body = await req.json();
-    const {
-      type = "heartbeat",
-      visitorId,
-      sessionId,
-      referrer = "",
-      actionName,
-    } = body;
+    cleanExpiredSessions(store);
+
+    const type = typeof body.type === "string" ? body.type : "heartbeat";
+    const rawVisitorId = typeof body.visitorId === "string" ? body.visitorId.trim() : "";
+    const visitorId = SAFE_ID_REGEX.test(rawVisitorId)
+      ? rawVisitorId
+      : authCheck.user.uid.slice(0, 64);
+    const rawSessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+    const sessionId = SAFE_ID_REGEX.test(rawSessionId) ? rawSessionId : "";
+    const referrer = typeof body.referrer === "string" ? body.referrer.slice(0, 300) : "";
+    const actionName = typeof body.actionName === "string" ? body.actionName.trim() : "";
 
     const userAgent = req.headers.get("user-agent") || "";
     const detectedDevice = detectDevice(userAgent);
@@ -244,31 +285,47 @@ export async function POST(req: NextRequest) {
     const todayStr = now.toISOString().split("T")[0];
     const currentHourKey = `${now.getHours().toString().padStart(2, "0")}:00`;
 
-    // 1. Handle heartbeat / session ping
+    // 1. Handle heartbeat / session ping (bounded active session cache)
     if (sessionId && visitorId) {
-      store.activeSessions[sessionId] = {
-        visitorId,
-        lastPing: Date.now(),
-        device: detectedDevice,
-        referrer: detectedSource,
-      };
+      if (
+        Object.prototype.hasOwnProperty.call(store.activeSessions, sessionId) ||
+        Object.keys(store.activeSessions).length < MAX_ACTIVE_SESSIONS
+      ) {
+        store.activeSessions[sessionId] = {
+          visitorId,
+          lastPing: Date.now(),
+          device: detectedDevice,
+          referrer: detectedSource,
+        };
+      }
     }
 
     // 2. Handle actual pageview event
     if (type === "pageview" && visitorId) {
       store.totalPageViews += 1;
 
-      // Track unique visitor in all-time list
+      // Track unique visitor in bounded all-time list
       if (!store.uniqueVisitors.includes(visitorId)) {
+        if (store.uniqueVisitors.length >= MAX_UNIQUE_VISITORS) {
+          store.uniqueVisitors.shift();
+        }
         store.uniqueVisitors.push(visitorId);
       }
 
-      // Track daily log
-      if (!store.dailyLogs[todayStr]) {
+      // Track daily log (prune older than MAX_DAILY_LOG_DAYS)
+      if (!Object.prototype.hasOwnProperty.call(store.dailyLogs, todayStr)) {
         store.dailyLogs[todayStr] = { pageViews: 0, uniqueVisitors: [] };
+        const dayKeys = Object.keys(store.dailyLogs).sort();
+        while (dayKeys.length > MAX_DAILY_LOG_DAYS) {
+          const oldestDay = dayKeys.shift();
+          if (oldestDay) delete store.dailyLogs[oldestDay];
+        }
       }
       store.dailyLogs[todayStr].pageViews += 1;
-      if (!store.dailyLogs[todayStr].uniqueVisitors.includes(visitorId)) {
+      if (
+        store.dailyLogs[todayStr].uniqueVisitors.length < MAX_DAILY_UNIQUE_VISITORS &&
+        !store.dailyLogs[todayStr].uniqueVisitors.includes(visitorId)
+      ) {
         store.dailyLogs[todayStr].uniqueVisitors.push(visitorId);
       }
 
@@ -280,19 +337,19 @@ export async function POST(req: NextRequest) {
       store.deviceCounts[detectedDevice] = (store.deviceCounts[detectedDevice] || 0) + 1;
     }
 
-    // 3. Handle feature action click
-    if (type === "action" && actionName) {
-      if (typeof store.featureCounts[actionName] === "number") {
-        store.featureCounts[actionName] += 1;
-      }
+    // 3. Handle feature action click against strict allowlist
+    if (type === "action" && ALLOWED_ACTION_NAMES.has(actionName)) {
+      store.featureCounts[actionName] = (store.featureCounts[actionName] || 0) + 1;
     }
 
     store.lastUpdatedAt = new Date().toISOString();
     saveAnalyticsStore(store);
 
-    const payload = buildClientPayload(store);
-    return NextResponse.json(payload);
-  } catch (error: any) {
+    return NextResponse.json({
+      success: true,
+      lastUpdated: store.lastUpdatedAt,
+    });
+  } catch (error: unknown) {
     console.error("Analytics endpoint error:", error);
     return NextResponse.json({ error: "Failed to record analytics" }, { status: 500 });
   }

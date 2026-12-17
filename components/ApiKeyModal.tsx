@@ -80,9 +80,14 @@ export function ApiKeyModal({ isOpen, onClose, onKeyChange }: ApiKeyModalProps) 
     setVerifyStatus({ type: "idle", message: "" });
 
     try {
+      const { getFirebaseAuthHeaders } = await import("@/lib/auth-headers");
+      const authHeaders = await getFirebaseAuthHeaders();
       const res = await fetch("/api/verify-key", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
         body: JSON.stringify({ apiKey: trimmed }),
       });
 
