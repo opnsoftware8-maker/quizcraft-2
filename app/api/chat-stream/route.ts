@@ -1143,11 +1143,10 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
 
         let emittedAnyCard = false;
 
-        try {
-          const currentContents: any[] = initialContents.map((c) => ({
-            role: c.role,
-            parts: [...c.parts],
-          }));
+        const currentContents: any[] = initialContents.map((c) => ({
+          role: c.role,
+          parts: [...c.parts],
+        }));
           const MAX_TOOL_ROUNDS = 3;
           const MAX_CONTINUATION_HOPS = 4;
           const MAX_RECOVERY_HOPS = 2;
@@ -1749,18 +1748,19 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
             flushEmotionPrefixBuffer();
           };
 
+        try {
           emitStatus("thinking");
 
           let toolRoundsUsed = 0;
           let continuationHops = 0;
           let recoveryHops = 0;
-          let disableToolsForNextAttempt = false;
-          let useMinimalThinkingForNextAttempt = false;
+          let disableToolsForNextAttempt: boolean = false;
+          let useMinimalThinkingForNextAttempt: boolean = false;
 
           for (let iter = 0; iter < MAX_TOTAL_ITERATIONS; iter++) {
             actualRounds += 1;
             const isFinalAllowedRound = toolRoundsUsed >= MAX_TOOL_ROUNDS - 1;
-            const forceNoTools =
+            const forceNoTools: boolean =
               isFinalAllowedRound || disableToolsForNextAttempt;
             disableToolsForNextAttempt = false;
 
@@ -1771,11 +1771,11 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               }
             }
 
-            const candidateModels = (() => {
-              const ordered = pinnedModel
-                ? [pinnedModel, ...TEXT_MODELS.filter((m) => m !== pinnedModel)]
+            const candidateModels: string[] = (() => {
+              const ordered: string[] = pinnedModel
+                ? [pinnedModel, ...TEXT_MODELS.filter((m: string) => m !== pinnedModel)]
                 : [...TEXT_MODELS];
-              const untried = ordered.filter((m) => !failedModels.has(m));
+              const untried: string[] = ordered.filter((m: string) => !failedModels.has(m));
               return untried.length > 0 ? untried : ordered;
             })();
 
@@ -1807,7 +1807,7 @@ ${personaName ? `- ชื่อบุคลิก: ${personaName}\n` : ""}${pers
               let roundCached = 0;
               let roundTotal = 0;
 
-              let resolvedModel = modelCandidate;
+              let resolvedModel: string = modelCandidate;
               let stream: AsyncGenerator<GenerateContentResponse, any, any>;
 
               try {
