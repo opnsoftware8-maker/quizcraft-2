@@ -94,7 +94,6 @@ EVALUATION TASK:
 
 Language: Thai.`;
 
-    const customApiKey = req.headers.get("x-gemini-api-key") || undefined;
     const auditContext = await resolveRequestAuditContext(req, customApiKey);
 
     const { response, model, usage } = await generateContentWithMeta({
