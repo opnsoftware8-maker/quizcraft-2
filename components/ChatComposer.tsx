@@ -13,6 +13,7 @@ import {
   ClipboardList,
   FileText,
   Loader2,
+  Square,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useLanguage } from "@/lib/language-context";
@@ -27,6 +28,7 @@ interface ChatComposerProps {
   value: string;
   onChange: (val: string) => void;
   onSubmit?: () => void;
+  onStop?: () => void;
   isStreaming?: boolean;
   attachedItems?: StudyHistoryItem[];
   attachedFiles?: ChatUploadedFile[];
@@ -43,6 +45,7 @@ export const ChatComposer = React.memo(function ChatComposer({
   value,
   onChange,
   onSubmit,
+  onStop,
   isStreaming = false,
   attachedItems = [],
   attachedFiles = [],
@@ -521,21 +524,38 @@ export const ChatComposer = React.memo(function ChatComposer({
           className="flex-1 bg-transparent border-0 outline-hidden resize-none py-2 px-1.5 text-[16px] leading-relaxed text-[#1F1E1D] placeholder:text-[#8C8A84] max-h-40 overflow-y-hidden no-scrollbar appearance-none"
         />
 
-        {/* Right Control: Send Only */}
+        {/* Right Control: Stop while streaming, Send otherwise */}
         <div className="flex items-center shrink-0">
-          <button
-            type="submit"
-            id="chat-send-btn"
-            disabled={isStreaming || isProcessingFiles || !hasContentToSend}
-            aria-label={language === "en" ? "Send message" : "ส่งข้อความ"}
-            className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
-              isStreaming || isProcessingFiles || !hasContentToSend
-                ? "bg-[#1F1E1D]/35 text-white cursor-not-allowed"
-                : "bg-[#1F1E1D] hover:bg-[#33322F] text-white cursor-pointer"
-            }`}
-          >
-            <ArrowUp className="w-4 h-4" />
-          </button>
+          {isStreaming && onStop ? (
+            <button
+              type="button"
+              id="chat-stop-btn"
+              onClick={onStop}
+              aria-label={
+                language === "en" ? "Stop generating" : "หยุดสร้างคำตอบ"
+              }
+              title={
+                language === "en" ? "Stop generating" : "หยุดสร้างคำตอบ"
+              }
+              className="w-10 h-10 rounded-full flex items-center justify-center bg-[#1F1E1D] hover:bg-[#33322F] text-white transition-colors cursor-pointer"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              id="chat-send-btn"
+              disabled={isStreaming || isProcessingFiles || !hasContentToSend}
+              aria-label={language === "en" ? "Send message" : "ส่งข้อความ"}
+              className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
+                isStreaming || isProcessingFiles || !hasContentToSend
+                  ? "bg-[#1F1E1D]/35 text-white cursor-not-allowed"
+                  : "bg-[#1F1E1D] hover:bg-[#33322F] text-white cursor-pointer"
+              }`}
+            >
+              <ArrowUp className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </form>
     </div>

@@ -157,3 +157,32 @@ export async function updateMessageFeedbackInFirestore(params: {
     handleFirestoreError(error, OperationType.UPDATE, msgPath);
   }
 }
+
+export async function deleteChatMessagesInFirestore(params: {
+  userId: string;
+  chatId: string;
+  messageIds: string[];
+}): Promise<void> {
+  const uid = assertSafeId(params.userId);
+  const cid = assertSafeId(params.chatId);
+  const uniqueIds = Array.from(
+    new Set(params.messageIds.filter((id) => typeof id === "string" && id.trim().length > 0))
+  ).map((id) => assertSafeId(id));
+
+  if (uniqueIds.length === 0) return;
+
+  const chatPath = `users/${uid}/chats/${cid}`;
+  try {
+    for (let i = 0; i < uniqueIds.length; i += 400) {
+      const chunk = uniqueIds.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const mid of chunk) {
+        const msgRef = doc(db, "users", uid, "chats", cid, "messages", mid);
+        batch.delete(msgRef);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, chatPath);
+  }
+}

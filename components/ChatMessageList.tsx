@@ -19,40 +19,15 @@ import {
   Volume2,
   Square,
   Loader2,
+  Pencil,
+  X,
 } from "lucide-react";
-import dynamic from "next/dynamic";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { PersonaAvatar } from "@/components/PersonaAvatarIcon";
-import { retryDynamicImport } from "@/lib/chunk-recovery";
-
-const DataTableCard = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import("@/components/DataTableCard").then((m) => m.DataTableCard)
-    ),
-  { ssr: false }
-);
-const DataTableModal = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import("@/components/DataTableModal").then((m) => m.DataTableModal)
-    ),
-  { ssr: false }
-);
-const MathCanvasCard = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import("@/components/MathCanvasCard").then((m) => m.MathCanvasCard)
-    ),
-  { ssr: false }
-);
-const MathCanvasModal = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import("@/components/MathCanvasModal").then((m) => m.MathCanvasModal)
-    ),
-  { ssr: false }
-);
+import { DataTableCard } from "@/components/DataTableCard";
+import { DataTableModal } from "@/components/DataTableModal";
+import { MathCanvasCard } from "@/components/MathCanvasCard";
+import { MathCanvasModal } from "@/components/MathCanvasModal";
 import { AiPersona, AiEmotion } from "@/lib/firestore-personas";
 import { useLanguage } from "@/lib/language-context";
 import { StructuredTableData, tableToTsv } from "@/lib/structured-table";
@@ -105,6 +80,11 @@ interface ChatMessageListProps {
   messages: ChatMessage[];
   onRetry: (aiMessageId: string) => void;
   onFeedback: (aiMessageId: string, vote: "up" | "down") => void;
+  onEditUserMessage?: (
+    userMessageId: string,
+    newContent: string,
+    mode: "keep_latest" | "restart"
+  ) => void;
   onCreateQuizFromMessage?: (msg: ChatMessage) => void;
   onSummarizeFromMessage?: (msg: ChatMessage) => void;
   onPlayVoice?: (msg: ChatMessage) => void;
@@ -229,15 +209,207 @@ function ThinkingStatusIndicator({
   );
 }
 
+function UserMessageEditor({
+  initialContent,
+  hasAttachmentsOrFiles,
+  hasSubsequentTurns,
+  language,
+  onCancel,
+  onSubmit,
+}: {
+  initialContent: string;
+  hasAttachmentsOrFiles: boolean;
+  hasSubsequentTurns: boolean;
+  language: "th" | "en";
+  onCancel: () => void;
+  onSubmit: (newContent: string, mode: "keep_latest" | "restart") => void;
+}) {
+  const [draft, setDraft] = useState<string>(initialContent);
+  const [branchMode, setBranchMode] = useState<"keep_latest" | "restart">(
+    "keep_latest"
+  );
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus();
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+  }, []);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 56), 224)}px`;
+  }, [draft]);
+
+  const canSubmit = draft.trim().length > 0 || hasAttachmentsOrFiles;
+
+  const handleSubmit = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!canSubmit) return;
+    onSubmit(draft, hasSubsequentTurns ? branchMode : "restart");
+  };
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="w-full max-w-[94%] sm:max-w-[82%] rounded-2xl border border-[#CFCBC2] bg-white p-3.5 shadow-[0_2px_12px_rgba(31,30,29,0.06)] flex flex-col gap-3"
+    >
+      <textarea
+        ref={textareaRef}
+        rows={2}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onCancel();
+          } else if (
+            e.key === "Enter" &&
+            !e.shiftKey &&
+            !e.nativeEvent.isComposing
+          ) {
+            e.preventDefault();
+            handleSubmit();
+          }
+        }}
+        placeholder={
+          language === "en"
+            ? "Edit your question..."
+            : "แก้ไขข้อความคำถามของคุณ..."
+        }
+        className="w-full bg-[#FAF9F5] border border-[#E5E3DC] focus:border-[#1F1E1D] rounded-xl px-3 py-2 text-[15.5px] leading-relaxed text-[#1F1E1D] placeholder:text-[#8C8A84] outline-hidden resize-none max-h-56 overflow-y-auto"
+      />
+
+      {hasSubsequentTurns && (
+        <div
+          role="radiogroup"
+          aria-label={
+            language === "en"
+              ? "Choose how to handle later messages"
+              : "เลือกวิธีจัดการข้อความหลังจากจุดนี้"
+          }
+          className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={branchMode === "keep_latest"}
+            onClick={() => setBranchMode("keep_latest")}
+            className={`flex items-start gap-2.5 text-left rounded-xl border px-3 py-2 transition-colors cursor-pointer ${
+              branchMode === "keep_latest"
+                ? "border-[#1F1E1D] bg-[#FAF9F5]"
+                : "border-[#E5E3DC] bg-white hover:bg-[#FAF9F5]"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                branchMode === "keep_latest"
+                  ? "bg-[#1F1E1D] border-[#1F1E1D] text-white"
+                  : "bg-white border-[#CFCBC2] text-transparent"
+              }`}
+            >
+              <Check className="w-3 h-3" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-xs font-semibold text-[#1F1E1D]">
+                {language === "en" ? "Keep latest content" : "คงเนื้อหาล่าสุด"}
+              </span>
+              <span className="block text-[11px] text-[#6B6A65] leading-snug mt-0.5">
+                {language === "en"
+                  ? "Keep later messages and re-answer this turn"
+                  : "เก็บข้อความถัดไปไว้และถามใหม่เฉพาะจุดนี้"}
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="radio"
+            aria-checked={branchMode === "restart"}
+            onClick={() => setBranchMode("restart")}
+            className={`flex items-start gap-2.5 text-left rounded-xl border px-3 py-2 transition-colors cursor-pointer ${
+              branchMode === "restart"
+                ? "border-[#1F1E1D] bg-[#FAF9F5]"
+                : "border-[#E5E3DC] bg-white hover:bg-[#FAF9F5]"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                branchMode === "restart"
+                  ? "bg-[#1F1E1D] border-[#1F1E1D] text-white"
+                  : "bg-white border-[#CFCBC2] text-transparent"
+              }`}
+            >
+              <Check className="w-3 h-3" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-xs font-semibold text-[#1F1E1D]">
+                {language === "en"
+                  ? "Restart from this point"
+                  : "เริ่มต้นใหม่จากจุดนี้"}
+              </span>
+              <span className="block text-[11px] text-[#6B6A65] leading-snug mt-0.5">
+                {language === "en"
+                  ? "Remove later messages and restart here"
+                  : "ลบข้อความหลังจากจุดนี้และเริ่มถามใหม่"}
+              </span>
+            </span>
+          </button>
+        </div>
+      )}
+
+      <div className="flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium text-[#6B6A65] hover:text-[#1F1E1D] hover:bg-[#EFECE4] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <X className="w-3.5 h-3.5" />
+          <span>{language === "en" ? "Cancel" : "ยกเลิก"}</span>
+        </button>
+        <button
+          type="submit"
+          disabled={!canSubmit}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            canSubmit
+              ? "bg-[#1F1E1D] hover:bg-[#33322F] text-white cursor-pointer"
+              : "bg-[#1F1E1D]/35 text-white cursor-not-allowed"
+          }`}
+        >
+          <Check className="w-3.5 h-3.5" />
+          <span>
+            {language === "en" ? "Save & Ask again" : "บันทึกและถามใหม่"}
+          </span>
+        </button>
+      </div>
+    </form>
+  );
+}
+
 interface ChatMessageRowProps {
   msg: ChatMessage;
   language: "th" | "en";
   isCopied: boolean;
+  isEditing?: boolean;
+  hasSubsequentTurns?: boolean;
   avatarImage?: string;
   avatarAlt: string;
   onCopy: (msg: ChatMessage) => void;
   onRetry: (aiMessageId: string) => void;
   onFeedback: (aiMessageId: string, vote: "up" | "down") => void;
+  onStartEdit?: (msgId: string) => void;
+  onCancelEdit?: () => void;
+  onConfirmEdit?: (
+    userMessageId: string,
+    newContent: string,
+    mode: "keep_latest" | "restart"
+  ) => void;
   onCreateQuizFromMessage?: (msg: ChatMessage) => void;
   onSummarizeFromMessage?: (msg: ChatMessage) => void;
   onPlayVoice?: (msg: ChatMessage) => void;
@@ -254,11 +426,16 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
   msg,
   language,
   isCopied,
+  isEditing = false,
+  hasSubsequentTurns = false,
   avatarImage,
   avatarAlt,
   onCopy,
   onRetry,
   onFeedback,
+  onStartEdit,
+  onCancelEdit,
+  onConfirmEdit,
   onCreateQuizFromMessage,
   onSummarizeFromMessage,
   onPlayVoice,
@@ -381,10 +558,42 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
           </div>
         )}
 
-        {msg.content.trim().length > 0 && (
-          <div className="max-w-[84%] sm:max-w-[74%] rounded-3xl rounded-br-lg bg-[#EFECE4] text-[#1F1E1D] px-4 py-2.5 text-[15.5px] leading-relaxed whitespace-pre-wrap break-words">
-            {msg.content}
-          </div>
+        {isEditing && onConfirmEdit && onCancelEdit ? (
+          <UserMessageEditor
+            initialContent={msg.content}
+            hasAttachmentsOrFiles={Boolean(
+              (msg.attachments && msg.attachments.length > 0) ||
+                (msg.uploadedFiles && msg.uploadedFiles.length > 0)
+            )}
+            hasSubsequentTurns={hasSubsequentTurns}
+            language={language}
+            onCancel={onCancelEdit}
+            onSubmit={(newContent, mode) =>
+              onConfirmEdit(msg.id, newContent, mode)
+            }
+          />
+        ) : (
+          <>
+            {msg.content.trim().length > 0 && (
+              <div className="max-w-[84%] sm:max-w-[74%] rounded-3xl rounded-br-lg bg-[#EFECE4] text-[#1F1E1D] px-4 py-2.5 text-[15.5px] leading-relaxed whitespace-pre-wrap break-words">
+                {msg.content}
+              </div>
+            )}
+            {onStartEdit && (
+              <button
+                type="button"
+                onClick={() => onStartEdit(msg.id)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#6B6A65] hover:text-[#1F1E1D] hover:bg-[#EFECE4] transition-colors cursor-pointer"
+                aria-label={
+                  language === "en" ? "Edit message" : "แก้ไขข้อความ"
+                }
+                title={language === "en" ? "Edit & ask again" : "แก้ไขและถามใหม่"}
+              >
+                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                <span>{language === "en" ? "Edit" : "แก้ไข"}</span>
+              </button>
+            )}
+          </>
         )}
       </div>
     );
@@ -629,6 +838,7 @@ export function ChatMessageList({
   messages,
   onRetry,
   onFeedback,
+  onEditUserMessage,
   onCreateQuizFromMessage,
   onSummarizeFromMessage,
   onPlayVoice,
@@ -646,11 +856,32 @@ export function ChatMessageList({
   const prevMessageCountRef = useRef<number>(messages.length);
   const lastScrollHeightRef = useRef<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [expandedTable, setExpandedTable] = useState<StructuredTableData | null>(
     null
   );
   const [expandedCanvas, setExpandedCanvas] = useState<MathCanvasData | null>(
     null
+  );
+
+  const handleStartEdit = useCallback((msgId: string) => {
+    setEditingMsgId(msgId);
+  }, []);
+
+  const handleCancelEdit = useCallback(() => {
+    setEditingMsgId(null);
+  }, []);
+
+  const handleConfirmEdit = useCallback(
+    (
+      userMessageId: string,
+      newContent: string,
+      mode: "keep_latest" | "restart"
+    ) => {
+      setEditingMsgId(null);
+      onEditUserMessage?.(userMessageId, newContent, mode);
+    },
+    [onEditUserMessage]
   );
 
   const handleScroll = useCallback(() => {
@@ -757,7 +988,7 @@ export function ChatMessageList({
       className="chat-scroll-container flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 pt-3 pb-6"
     >
       <div ref={innerListRef} className="w-full max-w-3xl mx-auto flex flex-col gap-5">
-        {messages.map((msg) => {
+        {messages.map((msg, idx) => {
           let avatarImage: string | undefined;
           let avatarAlt = "AI";
           if (msg.role === "assistant") {
@@ -797,17 +1028,27 @@ export function ChatMessageList({
             }
           }
 
+          const hasSubsequentTurns =
+            msg.role === "user" &&
+            (messages[idx + 1]?.role === "assistant" ? idx + 2 : idx + 1) <
+              messages.length;
+
           return (
             <MemoizedChatMessageRow
               key={msg.id}
               msg={msg}
               language={language}
               isCopied={copiedId === msg.id}
+              isEditing={editingMsgId === msg.id}
+              hasSubsequentTurns={hasSubsequentTurns}
               avatarImage={avatarImage}
               avatarAlt={avatarAlt}
               onCopy={handleCopy}
               onRetry={onRetry}
               onFeedback={onFeedback}
+              onStartEdit={onEditUserMessage ? handleStartEdit : undefined}
+              onCancelEdit={handleCancelEdit}
+              onConfirmEdit={onEditUserMessage ? handleConfirmEdit : undefined}
               onCreateQuizFromMessage={onCreateQuizFromMessage}
               onSummarizeFromMessage={onSummarizeFromMessage}
               onPlayVoice={onPlayVoice}

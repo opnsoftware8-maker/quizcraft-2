@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useCallback, useEffect, useRef } from "react";
-import dynamic from "next/dynamic";
 import { Loader2, Play, Volume2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Header, AppPage, ChatMode } from "@/components/Header";
@@ -9,6 +8,12 @@ import { ChatComposer } from "@/components/ChatComposer";
 import { ChatMessageList, type ChatMessage } from "@/components/ChatMessageList";
 import { EmptyChatPersonaHero } from "@/components/EmptyChatPersonaHero";
 import { LoginWelcomeView } from "@/components/LoginWelcomeView";
+import { LearningStudio } from "@/components/LearningStudio";
+import { ApiKeyModal } from "@/components/ApiKeyModal";
+import { PersonaModal } from "@/components/PersonaModal";
+import { StudyHistoryModal } from "@/components/StudyHistoryModal";
+import { FeedbackModal } from "@/components/FeedbackModal";
+import { VoiceSettingsModal } from "@/components/VoiceSettingsModal";
 import { useOpenSolverCore } from "@/hooks/useOpenSolverCore";
 import { useChatStream } from "@/hooks/useChatStream";
 import { usePersonas } from "@/hooks/usePersonas";
@@ -20,53 +25,7 @@ import { tableToTsv } from "@/lib/structured-table";
 import { useLanguage } from "@/lib/language-context";
 import { useFirebase } from "@/lib/firebase-context";
 import { isValidGeminiApiKeyFormat } from "@/lib/custom-key";
-import { retryDynamicImport } from "@/lib/chunk-recovery";
 import { notifyPageVisit } from "@/lib/analytics";
-
-const LearningStudio = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import("@/components/LearningStudio").then((m) => m.LearningStudio)
-    ),
-  { ssr: false }
-);
-const ApiKeyModal = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import("@/components/ApiKeyModal").then((m) => m.ApiKeyModal)
-    ),
-  { ssr: false }
-);
-const PersonaModal = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import("@/components/PersonaModal").then((m) => m.PersonaModal)
-    ),
-  { ssr: false }
-);
-const StudyHistoryModal = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import("@/components/StudyHistoryModal").then((m) => m.StudyHistoryModal)
-    ),
-  { ssr: false }
-);
-const FeedbackModal = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import("@/components/FeedbackModal").then((m) => m.FeedbackModal)
-    ),
-  { ssr: false }
-);
-const VoiceSettingsModal = dynamic(
-  () =>
-    retryDynamicImport(() =>
-      import("@/components/VoiceSettingsModal").then(
-        (m) => m.VoiceSettingsModal
-      )
-    ),
-  { ssr: false }
-);
 
 function formatMessageForStudio(msg: ChatMessage): string {
   const parts: string[] = [];
@@ -364,6 +323,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
                     messages={chat.messages}
                     onRetry={chat.retryMessage}
                     onFeedback={chat.toggleFeedback}
+                    onEditUserMessage={chat.editAndResendMessage}
                     onCreateQuizFromMessage={handleCreateQuizFromMessage}
                     onSummarizeFromMessage={handleSummarizeFromMessage}
                     onPlayVoice={canUseVoice ? handlePlayMessageVoice : undefined}
@@ -438,6 +398,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
                         value={chatInput}
                         onChange={setChatInput}
                         onSubmit={handleSendChat}
+                        onStop={chat.stopStreaming}
                         isStreaming={chat.isStreaming}
                         attachedItems={attachedHistoryItems}
                         attachedFiles={attachedFiles}
@@ -464,6 +425,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
                       value={chatInput}
                       onChange={setChatInput}
                       onSubmit={handleSendChat}
+                      onStop={chat.stopStreaming}
                       isStreaming={chat.isStreaming}
                       attachedItems={attachedHistoryItems}
                       attachedFiles={attachedFiles}

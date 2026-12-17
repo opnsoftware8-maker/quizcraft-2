@@ -12,6 +12,7 @@ import {
   persistChatMessage,
   updateAssistantMessageContent,
   updateMessageFeedbackInFirestore,
+  deleteChatMessagesInFirestore,
 } from "@/lib/firestore-chat";
 import { StudyHistoryItem } from "@/lib/firestore-study-history";
 import {
@@ -212,6 +213,8 @@ interface ActiveEmotionOption {
   image: string;
 }
 
+export type EditMessageBranchMode = "keep_latest" | "restart";
+
 interface UseChatStreamOptions {
   customApiKey: string | null;
   language: Language;
@@ -238,6 +241,7 @@ export function useChatStream({
   );
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const abortReasonRef = useRef<"stop" | "reset" | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
   const activeChatIdRef = useRef<string | null>(null);
   const savedChatsRef = useRef<SavedChatSession[]>(savedChats);
@@ -267,8 +271,11 @@ export function useChatStream({
 
   useEffect(() => {
     return () => {
-      abortControllerRef.current?.abort();
-      abortControllerRef.current = null;
+      if (abortControllerRef.current) {
+        abortReasonRef.current = "reset";
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
       activeChatIdRef.current = null;
     };
   }, [userId]);
@@ -337,7 +344,11 @@ export function useChatStream({
       chatIdForPersist: string | null,
       isRetryPersist: boolean
     ) => {
-      abortControllerRef.current?.abort();
+      if (abortControllerRef.current) {
+        abortReasonRef.current = "reset";
+        abortControllerRef.current.abort();
+      }
+      abortReasonRef.current = null;
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
@@ -817,7 +828,94 @@ export function useChatStream({
         streamFinished = true;
         await dripPromise;
 
-        if (!controller.signal.aborted) {
+        let finalizedStop = false;
+        const finalizeStoppedByUser = () => {
+          if (finalizedStop) return;
+          finalizedStop = true;
+
+          const visibleRaw =
+            accumulatedText.trim().length > 0 ? accumulatedText : rawServerText;
+          const cleanedBase = visibleRaw.replace(
+            /^\s*\[\[EMOTION:[^\]\n]{1,80}\]\]\s*/i,
+            ""
+          );
+          const recovered = extractLeakedToolPayloadsFromText(
+            cleanedBase,
+            targetAiId
+          );
+          if (recovered.mistakeReviews.length > 0) {
+            accumulatedMistakeReviews = [
+              ...accumulatedMistakeReviews,
+              ...recovered.mistakeReviews,
+            ];
+          }
+          if (recovered.tables.length > 0) {
+            accumulatedTables = [...accumulatedTables, ...recovered.tables];
+          }
+          if (recovered.canvases.length > 0) {
+            accumulatedCanvases = [...accumulatedCanvases, ...recovered.canvases];
+          }
+          const sanitized = recovered.cleanText.trimEnd();
+          const hasAnyOutput =
+            sanitized.trim().length > 0 ||
+            accumulatedTables.length > 0 ||
+            accumulatedMistakeReviews.length > 0 ||
+            accumulatedCanvases.length > 0;
+
+          const finalText = hasAnyOutput
+            ? sanitized
+            : language === "en"
+              ? "Response stopped."
+              : "หยุดการตอบคำถามนี้แล้ว";
+
+          const snapshotMessages = updateTargetContent(finalText, "done");
+
+          if (chatIdForPersist && activeChatIdRef.current === chatIdForPersist) {
+            const now = Date.now();
+            commitBrowserChats((prev) =>
+              prev.map((c) =>
+                c.id === chatIdForPersist
+                  ? { ...c, messages: snapshotMessages, updatedAt: now }
+                  : c
+              )
+            );
+          }
+
+          if (hasAnyOutput && userId && chatIdForPersist) {
+            const firestoreText =
+              sanitized ||
+              [
+                ...accumulatedMistakeReviews.map((r) => `[Review] ${r.title}`),
+                ...accumulatedTables.map((t) => `[Table] ${t.title}`),
+                ...accumulatedCanvases.map((c) => `[Graph] ${c.title}`),
+              ].join("\n") ||
+              " ";
+            if (isRetryPersist) {
+              updateAssistantMessageContent({
+                userId,
+                chatId: chatIdForPersist,
+                messageId: targetAiId,
+                content: firestoreText,
+              }).catch((err) => console.error("Firestore stop sync error:", err));
+            } else {
+              persistChatMessage({
+                userId,
+                chatId: chatIdForPersist,
+                messageId: targetAiId,
+                role: "assistant",
+                content: firestoreText,
+              }).catch((err) =>
+                console.error("Firestore stop message sync error:", err)
+              );
+            }
+          }
+        };
+
+        if (controller.signal.aborted) {
+          if (abortReasonRef.current === "stop") {
+            finalizeStoppedByUser();
+          }
+        } else {
           const rawComplete =
             rawServerText.length >= accumulatedText.length
               ? rawServerText
@@ -936,7 +1034,83 @@ export function useChatStream({
       } catch (err: any) {
         clearStageTimers();
         streamFinished = true;
-        if (err?.name === "AbortError") {
+        if (err?.name === "AbortError" || controller.signal.aborted) {
+          if (abortReasonRef.current === "stop") {
+            const visibleRaw =
+              accumulatedText.trim().length > 0 ? accumulatedText : rawServerText;
+            const cleanedBase = visibleRaw.replace(
+              /^\s*\[\[EMOTION:[^\]\n]{1,80}\]\]\s*/i,
+              ""
+            );
+            const recovered = extractLeakedToolPayloadsFromText(
+              cleanedBase,
+              targetAiId
+            );
+            if (recovered.mistakeReviews.length > 0) {
+              accumulatedMistakeReviews = [
+                ...accumulatedMistakeReviews,
+                ...recovered.mistakeReviews,
+              ];
+            }
+            if (recovered.tables.length > 0) {
+              accumulatedTables = [...accumulatedTables, ...recovered.tables];
+            }
+            if (recovered.canvases.length > 0) {
+              accumulatedCanvases = [
+                ...accumulatedCanvases,
+                ...recovered.canvases,
+              ];
+            }
+            const sanitized = recovered.cleanText.trimEnd();
+            const hasAnyOutput =
+              sanitized.trim().length > 0 ||
+              accumulatedTables.length > 0 ||
+              accumulatedMistakeReviews.length > 0 ||
+              accumulatedCanvases.length > 0;
+            const finalText = hasAnyOutput
+              ? sanitized
+              : language === "en"
+                ? "Response stopped."
+                : "หยุดการตอบคำถามนี้แล้ว";
+            const snapshotMessages = updateTargetContent(finalText, "done");
+            if (chatIdForPersist && activeChatIdRef.current === chatIdForPersist) {
+              commitBrowserChats((prev) =>
+                prev.map((c) =>
+                  c.id === chatIdForPersist
+                    ? { ...c, messages: snapshotMessages, updatedAt: Date.now() }
+                    : c
+                )
+              );
+            }
+            if (hasAnyOutput && userId && chatIdForPersist) {
+              const firestoreText =
+                sanitized ||
+                [
+                  ...accumulatedMistakeReviews.map((r) => `[Review] ${r.title}`),
+                  ...accumulatedTables.map((t) => `[Table] ${t.title}`),
+                  ...accumulatedCanvases.map((c) => `[Graph] ${c.title}`),
+                ].join("\n") ||
+                " ";
+              if (isRetryPersist) {
+                updateAssistantMessageContent({
+                  userId,
+                  chatId: chatIdForPersist,
+                  messageId: targetAiId,
+                  content: firestoreText,
+                }).catch((e) => console.error("Firestore stop sync error:", e));
+              } else {
+                persistChatMessage({
+                  userId,
+                  chatId: chatIdForPersist,
+                  messageId: targetAiId,
+                  role: "assistant",
+                  content: firestoreText,
+                }).catch((e) =>
+                  console.error("Firestore stop message sync error:", e)
+                );
+              }
+            }
+          }
           return;
         }
         await dripPromise;
@@ -966,6 +1140,7 @@ export function useChatStream({
         clearStageTimers();
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
+          abortReasonRef.current = null;
           setIsStreaming(false);
         }
       }
@@ -1223,9 +1398,254 @@ export function useChatStream({
     [commitBrowserChats, userId]
   );
 
+  const stopStreaming = useCallback(() => {
+    if (!abortControllerRef.current) return;
+    abortReasonRef.current = "stop";
+    abortControllerRef.current.abort();
+  }, []);
+
+  const editAndResendMessage = useCallback(
+    async (
+      userMessageId: string,
+      rawNewText: string,
+      branchMode: EditMessageBranchMode = "keep_latest"
+    ) => {
+      if (abortControllerRef.current) {
+        abortReasonRef.current = "reset";
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+        setIsStreaming(false);
+      }
+
+      const current = messagesRef.current;
+      const userIndex = current.findIndex(
+        (m) => m.id === userMessageId && m.role === "user"
+      );
+      if (userIndex === -1) return;
+
+      const oldUserMsg = current[userIndex];
+      const hasAttachments = Boolean(
+        oldUserMsg.attachments && oldUserMsg.attachments.length > 0
+      );
+      const hasFiles = Boolean(
+        oldUserMsg.uploadedFiles && oldUserMsg.uploadedFiles.length > 0
+      );
+      const trimmed = rawNewText.trim();
+
+      if (!trimmed && !hasAttachments && !hasFiles) {
+        return;
+      }
+
+      const displayContent = trimmed
+        ? trimmed
+        : hasAttachments
+          ? language === "en"
+            ? "Help me review and discuss the attached study materials."
+            : "ช่วยอธิบายและพูดคุยเกี่ยวกับเนื้อหาที่แนบมานี้"
+          : "";
+
+      const defaultFileApiPrompt =
+        language === "en"
+          ? "Please read the attached homework image(s) or file(s), solve every problem, and clearly show both the final answer and step-by-step reasoning."
+          : "ช่วยอ่านรูปภาพหรือไฟล์การบ้านที่แนบมานี้ แล้วช่วยทำพร้อมแสดงคำตอบและวิธีคิดทีละขั้นตอน";
+
+      const baseApiPrompt =
+        trimmed || (hasFiles ? defaultFileApiPrompt : displayContent);
+
+      let updatedApiContent = baseApiPrompt;
+      if (hasAttachments && oldUserMsg.apiContent) {
+        const enMarker = "\n\nUser Message:\n";
+        const thMarker = "\n\nคำถามหรือข้อความจากผู้ใช้:\n";
+        const enIdx = oldUserMsg.apiContent.indexOf(enMarker);
+        const thIdx = oldUserMsg.apiContent.indexOf(thMarker);
+        if (enIdx !== -1) {
+          updatedApiContent = `${oldUserMsg.apiContent.slice(
+            0,
+            enIdx + enMarker.length
+          )}${baseApiPrompt}`;
+        } else if (thIdx !== -1) {
+          updatedApiContent = `${oldUserMsg.apiContent.slice(
+            0,
+            thIdx + thMarker.length
+          )}${baseApiPrompt}`;
+        }
+      }
+
+      const fileNamesTag = hasFiles
+        ? `[${language === "en" ? "Attached Files" : "ไฟล์ที่แนบ"}: ${oldUserMsg.uploadedFiles!
+            .map((f) => f.name)
+            .join(", ")}]`
+        : "";
+      const historyTag = hasAttachments
+        ? `[${oldUserMsg.attachments!.map((i) => i.title).join(", ")}]`
+        : "";
+      const firestoreContent =
+        [historyTag, fileNamesTag, displayContent]
+          .filter(Boolean)
+          .join("\n")
+          .slice(0, 45000) || defaultFileApiPrompt;
+
+      const newUserMsgId = makeSafeFirestoreId("user");
+      const updatedUserMsg: ChatMessage = {
+        ...oldUserMsg,
+        id: newUserMsgId,
+        content: displayContent,
+        apiContent: updatedApiContent,
+        status: "done",
+        feedback: null,
+      };
+
+      const existingAiMsg =
+        current[userIndex + 1]?.role === "assistant"
+          ? current[userIndex + 1]
+          : null;
+      const tailStartIndex = existingAiMsg ? userIndex + 2 : userIndex + 1;
+      const hasSubsequentTurns = tailStartIndex < current.length;
+      const effectiveMode: EditMessageBranchMode = hasSubsequentTurns
+        ? branchMode
+        : "restart";
+
+      const currentPersona = activePersonaRef.current;
+      let nextMessages: ChatMessage[];
+      let targetAiId: string;
+      let isRetryPersist: boolean;
+      let firestoreIdsToDelete: string[];
+
+      if (effectiveMode === "keep_latest") {
+        const tailMessages = current.slice(tailStartIndex);
+        if (existingAiMsg) {
+          targetAiId = existingAiMsg.id;
+          isRetryPersist = true;
+          const resetAiMsg: ChatMessage = {
+            ...existingAiMsg,
+            content: "",
+            tables: undefined,
+            mistakeReviews: undefined,
+            canvases: undefined,
+            emotionId: undefined,
+            emotionLabel: undefined,
+            emotionImage: undefined,
+            personaId: currentPersona ? currentPersona.id : "",
+            personaName: currentPersona ? currentPersona.name : "",
+            thinkingStage: "analyzing",
+            status: "streaming",
+            feedback: null,
+          };
+          nextMessages = [
+            ...current.slice(0, userIndex),
+            updatedUserMsg,
+            resetAiMsg,
+            ...tailMessages,
+          ];
+        } else {
+          targetAiId = makeSafeFirestoreId("ai");
+          isRetryPersist = false;
+          const newAiMsg: ChatMessage = {
+            id: targetAiId,
+            role: "assistant",
+            content: "",
+            personaId: currentPersona ? currentPersona.id : "",
+            personaName: currentPersona ? currentPersona.name : "",
+            thinkingStage: "analyzing",
+            status: "streaming",
+            feedback: null,
+          };
+          nextMessages = [
+            ...current.slice(0, userIndex),
+            updatedUserMsg,
+            newAiMsg,
+            ...tailMessages,
+          ];
+        }
+        firestoreIdsToDelete = [oldUserMsg.id];
+      } else {
+        targetAiId = makeSafeFirestoreId("ai");
+        isRetryPersist = false;
+        const newAiMsg: ChatMessage = {
+          id: targetAiId,
+          role: "assistant",
+          content: "",
+          personaId: currentPersona ? currentPersona.id : "",
+          personaName: currentPersona ? currentPersona.name : "",
+          thinkingStage: "analyzing",
+          status: "streaming",
+          feedback: null,
+        };
+        firestoreIdsToDelete = [
+          oldUserMsg.id,
+          ...current.slice(userIndex + 1).map((m) => m.id),
+        ];
+        nextMessages = [...current.slice(0, userIndex), updatedUserMsg, newAiMsg];
+      }
+
+      const chatId = activeChatIdRef.current || makeSafeFirestoreId("chat");
+      activeChatIdRef.current = chatId;
+      setActiveChatId(chatId);
+
+      messagesRef.current = nextMessages;
+      setMessages(nextMessages);
+
+      const now = Date.now();
+      const updatedFallbackTitle =
+        userIndex === 0
+          ? deriveFallbackChatTitle(
+              displayContent,
+              updatedUserMsg.attachments,
+              updatedUserMsg.uploadedFiles
+            )
+          : null;
+
+      commitBrowserChats((prev) =>
+        prev.map((c) =>
+          c.id === chatId
+            ? {
+                ...c,
+                ...(updatedFallbackTitle && !c.hasAiTitle
+                  ? { title: updatedFallbackTitle }
+                  : {}),
+                messages: nextMessages,
+                updatedAt: now,
+              }
+            : c
+        )
+      );
+
+      if (userId) {
+        deleteChatMessagesInFirestore({
+          userId,
+          chatId,
+          messageIds: firestoreIdsToDelete,
+        })
+          .then(() =>
+            persistChatMessage({
+              userId,
+              chatId,
+              messageId: newUserMsgId,
+              role: "user",
+              content: firestoreContent,
+            })
+          )
+          .catch((err) =>
+            console.error("Firestore edit message sync error:", err)
+          );
+      }
+
+      const historyForApi = buildHistoryForApi([
+        ...current.slice(0, userIndex),
+        updatedUserMsg,
+      ]);
+
+      await streamAssistantReply(targetAiId, historyForApi, chatId, isRetryPersist);
+    },
+    [commitBrowserChats, language, streamAssistantReply, userId]
+  );
+
   const selectChat = useCallback((chatId: string) => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
+    if (abortControllerRef.current) {
+      abortReasonRef.current = "reset";
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
     setIsStreaming(false);
 
     const target = savedChatsRef.current.find((c) => c.id === chatId);
@@ -1260,8 +1680,11 @@ export function useChatStream({
       commitBrowserChats((prev) => prev.filter((c) => c.id !== chatId));
 
       if (activeChatIdRef.current === chatId) {
-        abortControllerRef.current?.abort();
-        abortControllerRef.current = null;
+        if (abortControllerRef.current) {
+          abortReasonRef.current = "reset";
+          abortControllerRef.current.abort();
+          abortControllerRef.current = null;
+        }
         activeChatIdRef.current = null;
         setActiveChatId(null);
         setIsStreaming(false);
@@ -1273,8 +1696,11 @@ export function useChatStream({
   );
 
   const clearChat = useCallback(() => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
+    if (abortControllerRef.current) {
+      abortReasonRef.current = "reset";
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
     activeChatIdRef.current = null;
     setActiveChatId(null);
     setIsStreaming(false);
@@ -1288,6 +1714,8 @@ export function useChatStream({
     savedChats,
     activeChatId,
     sendMessage,
+    stopStreaming,
+    editAndResendMessage,
     retryMessage,
     toggleFeedback,
     selectChat,
