@@ -1,6 +1,20 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+:root {
+  --qc-bg: #FAF9F5;
+  --qc-surface: #EFECE4;
+  --qc-border: #E2DFD7;
+  --qc-accent: #1F1E1D;
+  --qc-accent-hover: #333230;
+  --qc-accent-text: #FFFFFF;
+  --qc-user-bubble: #EFECE4;
+  --qc-user-bubble-text: #1F1E1D;
+  --qc-ai-bubble: #FFFFFF;
+  --qc-ai-bubble-border: #E5E3DC;
+  --qc-ai-bubble-text: #1F1E1D;
+}
+
 @layer utilities {
   .no-scrollbar::-webkit-scrollbar {
     display: none;

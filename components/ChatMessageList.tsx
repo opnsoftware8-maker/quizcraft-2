@@ -30,6 +30,7 @@ import { MathCanvasCard } from "@/components/MathCanvasCard";
 import { MathCanvasModal } from "@/components/MathCanvasModal";
 import { AiPersona, AiEmotion } from "@/lib/firestore-personas";
 import { useLanguage } from "@/lib/language-context";
+import { useTheme } from "@/lib/theme-context";
 import { StructuredTableData, tableToTsv } from "@/lib/structured-table";
 import { MathCanvasData } from "@/lib/math-canvas";
 import {
@@ -417,6 +418,12 @@ interface ChatMessageRowProps {
   isVoicePlaying?: boolean;
   onExpandTable: (table: StructuredTableData) => void;
   onExpandCanvas: (canvas: MathCanvasData) => void;
+  userBubbleColor: string;
+  userBubbleTextColor: string;
+  aiBubbleEnabled: boolean;
+  aiBubbleColor: string;
+  aiBubbleTextColor: string;
+  hasWallpaper: boolean;
 }
 
 const actionBtnBase =
@@ -443,6 +450,12 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
   isVoicePlaying,
   onExpandTable,
   onExpandCanvas,
+  userBubbleColor,
+  userBubbleTextColor,
+  aiBubbleEnabled,
+  aiBubbleColor,
+  aiBubbleTextColor,
+  hasWallpaper,
 }: ChatMessageRowProps) {
   const isUser = msg.role === "user";
   const isActivelyStreaming = !isUser && msg.status === "streaming";
@@ -575,7 +588,13 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
         ) : (
           <>
             {msg.content.trim().length > 0 && (
-              <div className="max-w-[84%] sm:max-w-[74%] rounded-3xl rounded-br-lg bg-[#EFECE4] text-[#1F1E1D] px-4 py-2.5 text-[15.5px] leading-relaxed whitespace-pre-wrap break-words">
+              <div
+                className="max-w-[84%] sm:max-w-[74%] rounded-3xl rounded-br-lg px-4 py-2.5 text-[15.5px] leading-relaxed whitespace-pre-wrap break-words shadow-xs"
+                style={{
+                  backgroundColor: userBubbleColor,
+                  color: userBubbleTextColor,
+                }}
+              >
                 {msg.content}
               </div>
             )}
@@ -583,7 +602,11 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
               <button
                 type="button"
                 onClick={() => onStartEdit(msg.id)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#6B6A65] hover:text-[#1F1E1D] hover:bg-[#EFECE4] transition-colors cursor-pointer"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-colors cursor-pointer ${
+                  hasWallpaper
+                    ? "bg-white/80 backdrop-blur-xs text-[#1F1E1D] hover:bg-white shadow-2xs"
+                    : "text-[#6B6A65] hover:text-[#1F1E1D] hover:bg-[var(--qc-surface)]"
+                }`}
                 aria-label={
                   language === "en" ? "Edit message" : "แก้ไขข้อความ"
                 }
@@ -623,10 +646,29 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
 
       <div className="w-full">
         {hasText && (
-          <MarkdownRenderer
-            content={renderedText}
-            isStreaming={isActivelyStreaming}
-          />
+          <div
+            className={
+              aiBubbleEnabled
+                ? "inline-block max-w-full rounded-3xl rounded-tl-lg px-4 py-3 border shadow-xs"
+                : hasWallpaper
+                  ? "inline-block max-w-full rounded-2xl px-3.5 py-2.5 bg-white/85 backdrop-blur-xs shadow-xs"
+                  : ""
+            }
+            style={
+              aiBubbleEnabled
+                ? {
+                    backgroundColor: aiBubbleColor,
+                    color: aiBubbleTextColor,
+                    borderColor: "var(--qc-ai-bubble-border)",
+                  }
+                : undefined
+            }
+          >
+            <MarkdownRenderer
+              content={renderedText}
+              isStreaming={isActivelyStreaming}
+            />
+          </div>
         )}
         {renderedMistakeReviews.map((rev) => (
           <MistakeReviewCard key={rev.id} review={rev} />
@@ -647,17 +689,31 @@ const MemoizedChatMessageRow = React.memo(function ChatMessageRow({
         ))}
 
         {showThinkingBelowOrInline && (
-          <ThinkingStatusIndicator
-            stage={msg.thinkingStage}
-            language={language}
-            compact={hasTables || hasMistakeReviews || hasCanvases}
-          />
+          <div
+            className={
+              hasWallpaper || aiBubbleEnabled
+                ? "inline-flex rounded-2xl px-3 py-1.5 bg-white/85 backdrop-blur-xs shadow-xs"
+                : ""
+            }
+          >
+            <ThinkingStatusIndicator
+              stage={msg.thinkingStage}
+              language={language}
+              compact={hasTables || hasMistakeReviews || hasCanvases}
+            />
+          </div>
         )}
       </div>
 
       {/* Action Buttons under completed AI responses */}
       {msg.status !== "streaming" && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-1">
+        <div
+          className={`mt-2.5 flex flex-wrap items-center gap-1 ${
+            hasWallpaper
+              ? "inline-flex rounded-xl bg-white/85 backdrop-blur-xs px-1.5 py-1 shadow-xs border border-black/5"
+              : ""
+          }`}
+        >
           {/* 1. Copy */}
           <button
             type="button"
@@ -849,6 +905,8 @@ export function ChatMessageList({
   activePersona = null,
 }: ChatMessageListProps) {
   const { language } = useLanguage();
+  const { settings: themeSettings } = useTheme();
+  const hasWallpaper = Boolean(themeSettings.chatBgImage);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const innerListRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -1056,6 +1114,12 @@ export function ChatMessageList({
               isVoicePlaying={playingVoiceMsgId === msg.id}
               onExpandTable={setExpandedTable}
               onExpandCanvas={setExpandedCanvas}
+              userBubbleColor={themeSettings.userBubbleColor}
+              userBubbleTextColor={themeSettings.userBubbleTextColor}
+              aiBubbleEnabled={themeSettings.aiBubbleEnabled}
+              aiBubbleColor={themeSettings.aiBubbleColor}
+              aiBubbleTextColor={themeSettings.aiBubbleTextColor}
+              hasWallpaper={hasWallpaper}
             />
           );
         })}

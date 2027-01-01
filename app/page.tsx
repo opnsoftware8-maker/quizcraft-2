@@ -14,6 +14,7 @@ import { PersonaModal } from "@/components/PersonaModal";
 import { StudyHistoryModal } from "@/components/StudyHistoryModal";
 import { FeedbackModal } from "@/components/FeedbackModal";
 import { VoiceSettingsModal } from "@/components/VoiceSettingsModal";
+import { AppearanceModal } from "@/components/AppearanceModal";
 import { useOpenSolverCore } from "@/hooks/useOpenSolverCore";
 import dynamic from "next/dynamic";
 import { useChatStream } from "@/hooks/useChatStream";
@@ -25,6 +26,7 @@ import type { StudyHistoryItem } from "@/lib/firestore-study-history";
 import { type ChatUploadedFile, MAX_CHAT_FILES } from "@/lib/chat-files";
 import { tableToTsv } from "@/lib/structured-table";
 import { useLanguage } from "@/lib/language-context";
+import { useTheme } from "@/lib/theme-context";
 import { useFirebase } from "@/lib/firebase-context";
 import { isValidGeminiApiKeyFormat } from "@/lib/custom-key";
 import { notifyPageVisit } from "@/lib/analytics";
@@ -57,6 +59,7 @@ function formatMessageForStudio(msg: ChatMessage): string {
 
 function ChatWorkspace({ userId }: { userId: string }) {
   const { language } = useLanguage();
+  const { settings: themeSettings } = useTheme();
   const { user } = useFirebase();
   const canUseVoice = Boolean(user?.uid);
   const recorderRef = useRef<{
@@ -186,6 +189,8 @@ function ChatWorkspace({ userId }: { userId: string }) {
     useState<boolean>(false);
   const [isFeedbackOpen, setIsFeedbackOpen] = useState<boolean>(false);
   const [isVoiceSettingsOpen, setIsVoiceSettingsOpen] = useState<boolean>(false);
+  const [isAppearanceModalOpen, setIsAppearanceModalOpen] =
+    useState<boolean>(false);
 
   const voice = useVoiceDubbing({
     enabled: canUseVoice,
@@ -453,8 +458,10 @@ function ChatWorkspace({ userId }: { userId: string }) {
 
   const hasMessages = chat.messages.length > 0;
 
+  const hasWallpaper = Boolean(themeSettings.chatBgImage);
+
   return (
-    <div className="h-dvh overflow-hidden flex flex-col bg-[#FAF9F5] text-[#1F1E1D]">
+    <div className="h-dvh overflow-hidden flex flex-col bg-[var(--qc-bg)] text-[#1F1E1D]">
       <Header
         activePage={activePage}
         onChangePage={handleChangePage}
@@ -463,6 +470,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
         onOpenVoiceSettings={
           canUseVoice ? () => setIsVoiceSettingsOpen(true) : undefined
         }
+        onOpenAppearanceModal={() => setIsAppearanceModalOpen(true)}
         onOpenFeedback={() => setIsFeedbackOpen(true)}
         onNewChat={handleNewChat}
         personas={personaState.personas}
@@ -489,8 +497,43 @@ function ChatWorkspace({ userId }: { userId: string }) {
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: slideDirection * 24 }}
               transition={{ duration: 0.18, ease: "easeOut" }}
-              className="flex-1 min-h-0 flex flex-col"
+              className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
             >
+              {hasWallpaper && themeSettings.chatBgImage && (
+                <div
+                  className="absolute inset-0 pointer-events-none select-none overflow-hidden z-0"
+                  aria-hidden="true"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={themeSettings.chatBgImage}
+                    alt=""
+                    decoding="async"
+                    className={`w-full h-full ${
+                      themeSettings.chatBgSize === "contain"
+                        ? "object-contain"
+                        : "object-cover"
+                    }`}
+                    style={
+                      themeSettings.chatBgBlur > 0
+                        ? {
+                            filter: `blur(${themeSettings.chatBgBlur}px)`,
+                            transform: "scale(1.04)",
+                          }
+                        : undefined
+                    }
+                  />
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      backgroundColor: `rgba(0, 0, 0, ${
+                        themeSettings.chatBgDim / 100
+                      })`,
+                    }}
+                  />
+                </div>
+              )}
+              <div className="relative z-10 flex-1 min-h-0 flex flex-col">
               {hasMessages ? (
                 <>
                   <ChatMessageList
@@ -566,7 +609,11 @@ function ChatWorkspace({ userId }: { userId: string }) {
                         </div>
                       </div>
                     )}
-                  <div className="shrink-0 w-full px-3 sm:px-4 pb-3 sm:pb-4 pt-1 bg-[#FAF9F5]">
+                  <div
+                    className={`shrink-0 w-full px-3 sm:px-4 pb-3 sm:pb-4 pt-1 ${
+                      hasWallpaper ? "bg-transparent" : "bg-[var(--qc-bg)]"
+                    }`}
+                  >
                     <div className="w-full max-w-3xl mx-auto">
                       <ChatComposer
                         value={chatInput}
@@ -613,6 +660,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
                   </div>
                 </div>
               )}
+              </div>
             </motion.main>
           ) : activePage === "learn" ? (
             <motion.main
@@ -699,6 +747,11 @@ function ChatWorkspace({ userId }: { userId: string }) {
         onClose={() => setIsFeedbackOpen(false)}
       />
 
+      <AppearanceModal
+        isOpen={isAppearanceModalOpen}
+        onClose={() => setIsAppearanceModalOpen(false)}
+      />
+
       {canUseVoice && isVoiceSettingsOpen && (
         <VoiceSettingsModal
           isOpen={isVoiceSettingsOpen}
@@ -739,7 +792,7 @@ export default function Home() {
 
   if (!authReady) {
     return (
-      <div className="h-dvh flex items-center justify-center bg-[#FAF9F5] text-[#1F1E1D]">
+      <div className="h-dvh flex items-center justify-center bg-[var(--qc-bg)] text-[#1F1E1D]">
         <Loader2 className="w-6 h-6 animate-spin text-[#6B6A65]" />
       </div>
     );

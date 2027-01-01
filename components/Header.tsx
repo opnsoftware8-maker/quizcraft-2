@@ -19,9 +19,11 @@ import {
   GraduationCap,
   Loader2,
   Volume2,
+  Palette,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useLanguage } from "@/lib/language-context";
+import { useTheme } from "@/lib/theme-context";
 import { useFirebase } from "@/lib/firebase-context";
 import { AiPersona } from "@/lib/firestore-personas";
 import { PersonaAvatar } from "@/components/PersonaAvatarIcon";
@@ -37,6 +39,7 @@ interface HeaderProps {
   onOpenApiKeyModal: () => void;
   onOpenPersonaModal: () => void;
   onOpenVoiceSettings?: () => void;
+  onOpenAppearanceModal?: () => void;
   onOpenFeedback: () => void;
   onNewChat: () => void;
   personas: AiPersona[];
@@ -59,6 +62,7 @@ export function Header({
   onOpenApiKeyModal,
   onOpenPersonaModal,
   onOpenVoiceSettings,
+  onOpenAppearanceModal,
   onOpenFeedback,
   onNewChat,
   personas,
@@ -75,6 +79,7 @@ export function Header({
   onChangeChatMode,
 }: HeaderProps) {
   const { language, toggleLanguage } = useLanguage();
+  const { settings } = useTheme();
   const { user, signOutUser } = useFirebase();
   const [isOpen, setIsOpen] = useState(false);
   const [isPersonaMenuOpen, setIsPersonaMenuOpen] = useState(false);
@@ -137,7 +142,7 @@ export function Header({
   }, [isPersonaMenuOpen]);
 
   const topBarItemClass =
-    "inline-flex items-center gap-2 px-2.5 sm:px-3 py-2 rounded-lg text-sm font-medium text-[#1F1E1D] hover:bg-[#F0EEE6] transition-colors cursor-pointer whitespace-nowrap shrink-0";
+    "inline-flex items-center gap-2 px-2.5 sm:px-3 py-2 rounded-lg text-sm font-medium text-[#1F1E1D] hover:bg-[var(--qc-surface)] transition-colors cursor-pointer whitespace-nowrap shrink-0";
 
   const activePersonaLabel = activePersona
     ? activePersona.name
@@ -250,7 +255,7 @@ export function Header({
   return (
     <>
       {/* Top Bar: Hamburger + Quick New Chat + Language on left (+ Persona Switcher right underneath), Two-Page Capsule Toggle (Chat | Learn) on right */}
-      <header className="w-full bg-[#FAF9F5]/95 backdrop-blur-xs sticky top-0 z-40 border-b border-[#ECEAE3]/70">
+      <header className="w-full bg-[var(--qc-bg)]/95 backdrop-blur-xs sticky top-0 z-40 border-b border-[var(--qc-border)]/70">
         <div className="w-full px-3 sm:px-5 pt-2 pb-2 flex items-start justify-between gap-2">
           {/* Top-left stack: [Hamburger + Quick New Chat + Language] on top, [Persona Switcher] directly underneath */}
           <div className="flex flex-col items-start gap-1 min-w-0">
@@ -538,7 +543,7 @@ export function Header({
           <div
             role="tablist"
             aria-label={language === "en" ? "Workspace mode" : "โหมดหน้าหลัก"}
-            className="inline-flex items-center rounded-full bg-[#EFECE4] p-1 border border-[#E2DFD7] shrink-0 mt-0.5"
+            className="inline-flex items-center rounded-full bg-[var(--qc-surface)] p-1 border border-[var(--qc-border)] shrink-0 mt-0.5"
           >
             <button
               type="button"
@@ -548,7 +553,7 @@ export function Header({
               onClick={() => onChangePage("chat")}
               className={`px-3.5 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 activePage === "chat"
-                  ? "bg-[#1F1E1D] text-white shadow-2xs"
+                  ? "bg-[var(--qc-accent)] text-[var(--qc-accent-text)] shadow-2xs"
                   : "text-[#6B6A65] hover:text-[#1F1E1D]"
               }`}
             >
@@ -563,7 +568,7 @@ export function Header({
               onClick={() => onChangePage("learn")}
               className={`px-3 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 activePage === "learn"
-                  ? "bg-[#1F1E1D] text-white shadow-2xs"
+                  ? "bg-[var(--qc-accent)] text-[var(--qc-accent-text)] shadow-2xs"
                   : "text-[#6B6A65] hover:text-[#1F1E1D]"
               }`}
             >
@@ -578,7 +583,7 @@ export function Header({
               onClick={() => onChangePage("plan")}
               className={`px-3 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 activePage === "plan"
-                  ? "bg-[#1F1E1D] text-white shadow-2xs"
+                  ? "bg-[var(--qc-accent)] text-[var(--qc-accent-text)] shadow-2xs"
                   : "text-[#6B6A65] hover:text-[#1F1E1D]"
               }`}
             >
@@ -609,19 +614,39 @@ export function Header({
                 animate={{ x: 0 }}
                 exit={{ x: "-100%" }}
                 transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                className="w-72 sm:w-80 bg-[#FAF9F5] border-r border-[#E7E5DE] shadow-2xl flex flex-col h-full"
+                className="w-72 sm:w-80 bg-[var(--qc-bg)] border-r border-[var(--qc-border)] shadow-2xl flex flex-col h-full"
                 aria-label={language === "en" ? "Sidebar navigation" : "เมนูนำทาง"}
               >
-                {/* Sidebar Header */}
-                <div className="px-4 h-14 flex items-center justify-between border-b border-[#ECEAE3] shrink-0">
-                  <span className="text-sm font-semibold text-[#1F1E1D]">
-                    {language === "en" ? "Menu" : "เมนู"}
-                  </span>
+                {/* Sidebar Header with Custom App Icon & Name */}
+                <div className="px-4 h-14 flex items-center justify-between border-b border-[var(--qc-border)] shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {settings.appIcon ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={settings.appIcon}
+                        alt={settings.appName || "App icon"}
+                        className="w-7 h-7 rounded-lg object-cover border border-[var(--qc-border)] bg-white shrink-0"
+                      />
+                    ) : (
+                      <div
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-semibold shrink-0"
+                        style={{
+                          backgroundColor: "var(--qc-accent)",
+                          color: "var(--qc-accent-text)",
+                        }}
+                      >
+                        {(settings.appName.trim() || "Q").charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <span className="text-sm font-semibold text-[#1F1E1D] truncate">
+                      {settings.appName.trim() || "QuizCraft"}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     id="sidebar-close-btn"
                     onClick={() => setIsOpen(false)}
-                    className="p-2 rounded-lg text-[#1F1E1D] hover:bg-[#F0EEE6] transition-colors cursor-pointer"
+                    className="p-2 rounded-lg text-[#1F1E1D] hover:bg-[var(--qc-surface)] transition-colors cursor-pointer shrink-0"
                     aria-label={language === "en" ? "Close sidebar" : "ปิดเมนู"}
                   >
                     <X className="w-4 h-4" />
@@ -705,7 +730,26 @@ export function Header({
                 </div>
 
                 {/* Bottom Settings & Account Navigation */}
-                <div className="p-3 border-t border-[#ECEAE3] space-y-1 shrink-0 bg-[#F5F3EC]/70">
+                <div className="p-3 border-t border-[var(--qc-border)] space-y-1 shrink-0 bg-[var(--qc-surface)]/55">
+                  {onOpenAppearanceModal && (
+                    <button
+                      type="button"
+                      id="sidebar-appearance-btn"
+                      onClick={() => {
+                        setIsOpen(false);
+                        onOpenAppearanceModal();
+                      }}
+                      className="w-full flex items-center gap-3.5 px-3 py-2 rounded-xl text-sm font-medium text-[#1F1E1D] hover:bg-[var(--qc-surface)] transition-colors cursor-pointer text-left"
+                    >
+                      <Palette className="w-4 h-4 text-[#1F1E1D] shrink-0" />
+                      <span>
+                        {language === "en"
+                          ? "Theme & Appearance"
+                          : "ปรับแต่งธีม & แอป"}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     id="sidebar-personas-btn"
@@ -713,7 +757,7 @@ export function Header({
                       setIsOpen(false);
                       onOpenPersonaModal();
                     }}
-                    className="w-full flex items-center gap-3.5 px-3 py-2 rounded-xl text-sm font-medium text-[#1F1E1D] hover:bg-[#EFECE4] transition-colors cursor-pointer text-left"
+                    className="w-full flex items-center gap-3.5 px-3 py-2 rounded-xl text-sm font-medium text-[#1F1E1D] hover:bg-[var(--qc-surface)] transition-colors cursor-pointer text-left"
                   >
                     <UserCog className="w-4 h-4 text-[#1F1E1D] shrink-0" />
                     <span>{language === "en" ? "Personas" : "บุคลิก"}</span>
@@ -727,7 +771,7 @@ export function Header({
                         setIsOpen(false);
                         onOpenVoiceSettings();
                       }}
-                      className="w-full flex items-center gap-3.5 px-3 py-2 rounded-xl text-sm font-medium text-[#1F1E1D] hover:bg-[#EFECE4] transition-colors cursor-pointer text-left"
+                      className="w-full flex items-center gap-3.5 px-3 py-2 rounded-xl text-sm font-medium text-[#1F1E1D] hover:bg-[var(--qc-surface)] transition-colors cursor-pointer text-left"
                     >
                       <Volume2 className="w-4 h-4 text-[#1F1E1D] shrink-0" />
                       <span>

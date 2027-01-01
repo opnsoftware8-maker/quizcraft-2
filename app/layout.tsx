@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import 'katex/dist/katex.min.css';
 import { LanguageProvider } from '@/lib/language-context';
+import { ThemeProvider } from '@/lib/theme-context';
 import { FirebaseProvider } from '@/lib/firebase-context';
 import { FirebaseErrorBoundary } from '@/components/FirebaseErrorBoundary';
 import { ZoomLock } from '@/components/ZoomLock';
@@ -51,14 +52,16 @@ export const metadata: Metadata = {
 export default function RootLayout({children}: {children: React.ReactNode}) {
   return (
     <html lang="en" className="h-full">
-      <body className="h-full antialiased font-sans bg-[#FAF9F5] text-[#1F1E1D]" suppressHydrationWarning>
+      <body className="h-full antialiased font-sans bg-[var(--qc-bg)] text-[#1F1E1D]" suppressHydrationWarning>
         <ZoomLock />
         <FirebaseErrorBoundary>
           <LanguageProvider>
-            <PwaManager />
-            <FirebaseProvider>
-              {children}
-            </FirebaseProvider>
+            <ThemeProvider>
+              <PwaManager />
+              <FirebaseProvider>
+                {children}
+              </FirebaseProvider>
+            </ThemeProvider>
           </LanguageProvider>
         </FirebaseErrorBoundary>
       </body>

@@ -6,6 +6,7 @@ import { Loader2 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { AiEmotion, AiPersona } from "@/lib/firestore-personas";
 import { useLanguage } from "@/lib/language-context";
+import { useTheme } from "@/lib/theme-context";
 
 const IMAGE_CYCLE_INTERVAL_MS = 25000; // 25 seconds (within 20-30s)
 const TYPING_CHAR_MS = 48;
@@ -48,7 +49,13 @@ function buildShuffledIndices(length: number, avoidFirst?: number): number[] {
   return arr;
 }
 
-function GreetingTypewriter({ greetings }: { greetings: string[] }) {
+function GreetingTypewriter({
+  greetings,
+  hasWallpaper,
+}: {
+  greetings: string[];
+  hasWallpaper: boolean;
+}) {
   const [displayedText, setDisplayedText] = useState<string>("");
 
   useEffect(() => {
@@ -125,7 +132,11 @@ function GreetingTypewriter({ greetings }: { greetings: string[] }) {
 
   return (
     <p
-      className="text-base sm:text-[17px] font-medium text-[#1F1E1D]/90 leading-relaxed text-center max-w-md min-h-[3.25rem] flex items-center justify-center"
+      className={`text-base sm:text-[17px] font-medium text-[#1F1E1D]/90 leading-relaxed text-center max-w-md min-h-[3.25rem] flex items-center justify-center ${
+        hasWallpaper
+          ? "px-4 py-2 rounded-2xl bg-white/85 backdrop-blur-xs shadow-xs"
+          : ""
+      }`}
       aria-live="polite"
     >
       <span>
@@ -153,6 +164,8 @@ export function EmptyChatPersonaHero({
   isGeneratingGreetings,
 }: EmptyChatPersonaHeroProps) {
   const { language } = useLanguage();
+  const { settings } = useTheme();
+  const hasWallpaper = Boolean(settings.chatBgImage);
   const [imageTick, setImageTick] = useState<number>(0);
 
   const personaId = activePersona?.id || "default";
@@ -231,9 +244,19 @@ export function EmptyChatPersonaHero({
       {/* Typewriter Greeting or First-Selection Loading Indicator Underneath */}
       <div className="mt-5 w-full flex items-center justify-center px-2">
         {greetings.length > 0 ? (
-          <GreetingTypewriter key={greetingsSignature} greetings={greetings} />
+          <GreetingTypewriter
+            key={greetingsSignature}
+            greetings={greetings}
+            hasWallpaper={hasWallpaper}
+          />
         ) : isGeneratingGreetings ? (
-          <div className="min-h-[3.25rem] inline-flex items-center gap-2 text-sm text-[#6B6A65]">
+          <div
+            className={`min-h-[3.25rem] inline-flex items-center gap-2 text-sm text-[#6B6A65] ${
+              hasWallpaper
+                ? "px-4 py-2 rounded-2xl bg-white/85 backdrop-blur-xs shadow-xs"
+                : ""
+            }`}
+          >
             <Loader2 className="w-4 h-4 animate-spin text-[#1F1E1D]" />
             <span>
               {language === "en"

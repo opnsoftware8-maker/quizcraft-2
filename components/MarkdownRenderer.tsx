@@ -431,47 +431,47 @@ const MemoizedMarkdownBlock = React.memo(function MemoizedMarkdownBlock({
   const components = React.useMemo(
     () => ({
       h1: ({ children }: { children?: React.ReactNode }) => (
-        <h1 className="text-2xl font-bold text-[#1F1E1D] mt-6 mb-3 first:mt-0 leading-snug tracking-tight">
+        <h1 className="text-2xl font-bold text-inherit mt-6 mb-3 first:mt-0 leading-snug tracking-tight">
           {renderRichChildren(children, mathEntries)}
         </h1>
       ),
       h2: ({ children }: { children?: React.ReactNode }) => (
-        <h2 className="text-xl font-bold text-[#1F1E1D] mt-5 mb-2.5 first:mt-0 leading-snug tracking-tight">
+        <h2 className="text-xl font-bold text-inherit mt-5 mb-2.5 first:mt-0 leading-snug tracking-tight">
           {renderRichChildren(children, mathEntries)}
         </h2>
       ),
       h3: ({ children }: { children?: React.ReactNode }) => (
-        <h3 className="text-lg font-semibold text-[#1F1E1D] mt-4 mb-2 first:mt-0 leading-snug">
+        <h3 className="text-lg font-semibold text-inherit mt-4 mb-2 first:mt-0 leading-snug">
           {renderRichChildren(children, mathEntries)}
         </h3>
       ),
       h4: ({ children }: { children?: React.ReactNode }) => (
-        <h4 className="text-base font-semibold text-[#1F1E1D] mt-3.5 mb-1.5 first:mt-0 leading-snug">
+        <h4 className="text-base font-semibold text-inherit mt-3.5 mb-1.5 first:mt-0 leading-snug">
           {renderRichChildren(children, mathEntries)}
         </h4>
       ),
       p: ({ children }: { children?: React.ReactNode }) => (
-        <p className="mb-3.5 last:mb-0 text-[15.5px] leading-[1.75] text-[#1F1E1D]">
+        <p className="mb-3.5 last:mb-0 text-[15.5px] leading-[1.75] text-inherit">
           {renderRichChildren(children, mathEntries)}
         </p>
       ),
       strong: ({ children }: { children?: React.ReactNode }) => (
-        <strong className="font-bold text-[#1F1E1D]">
+        <strong className="font-bold text-inherit">
           {renderRichChildren(children, mathEntries)}
         </strong>
       ),
       em: ({ children }: { children?: React.ReactNode }) => (
-        <em className="italic text-[#2D2C29]">
+        <em className="italic opacity-90">
           {renderRichChildren(children, mathEntries)}
         </em>
       ),
       ul: ({ children }: { children?: React.ReactNode }) => (
-        <ul className="list-disc pl-6 mb-3.5 last:mb-0 space-y-1.5 text-[15.5px] leading-[1.7] text-[#1F1E1D]">
+        <ul className="list-disc pl-6 mb-3.5 last:mb-0 space-y-1.5 text-[15.5px] leading-[1.7] text-inherit">
           {children}
         </ul>
       ),
       ol: ({ children }: { children?: React.ReactNode }) => (
-        <ol className="list-decimal pl-6 mb-3.5 last:mb-0 space-y-1.5 text-[15.5px] leading-[1.7] text-[#1F1E1D]">
+        <ol className="list-decimal pl-6 mb-3.5 last:mb-0 space-y-1.5 text-[15.5px] leading-[1.7] text-inherit">
           {children}
         </ol>
       ),
@@ -481,7 +481,7 @@ const MemoizedMarkdownBlock = React.memo(function MemoizedMarkdownBlock({
         </li>
       ),
       blockquote: ({ children }: { children?: React.ReactNode }) => (
-        <blockquote className="border-l-[3px] border-[#CFCBC2] pl-4 my-3.5 text-[#4A4843] italic">
+        <blockquote className="border-l-[3px] border-current/30 pl-4 my-3.5 opacity-85 italic">
           {renderRichChildren(children, mathEntries)}
         </blockquote>
       ),
@@ -511,7 +511,7 @@ const MemoizedMarkdownBlock = React.memo(function MemoizedMarkdownBlock({
 
         if (!safeHref) {
           return (
-            <span className="text-[#1F1E1D]">
+            <span className="text-inherit">
               {renderRichChildren(children, mathEntries)}
             </span>
           );
@@ -522,7 +522,7 @@ const MemoizedMarkdownBlock = React.memo(function MemoizedMarkdownBlock({
             href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="underline underline-offset-2 text-[#1F1E1D] hover:text-[#57554F] transition-colors"
+            className="underline underline-offset-2 text-inherit hover:opacity-75 transition-opacity"
           >
             {renderRichChildren(children, mathEntries)}
           </a>
@@ -595,7 +595,7 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({
 
   return (
     <div
-      className={`w-full text-[#1F1E1D] break-words ${
+      className={`w-full text-inherit break-words ${
         isStreaming ? "streaming-markdown-tail" : ""
       }`}
     >

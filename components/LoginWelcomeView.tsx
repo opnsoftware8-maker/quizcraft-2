@@ -3,20 +3,22 @@
 import React from "react";
 import { Globe, Chrome, Loader2 } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
+import { useTheme } from "@/lib/theme-context";
 import { useFirebase } from "@/lib/firebase-context";
 import { PWAInstallButton } from "@/components/PWAInstallButton";
 
 export function LoginWelcomeView() {
   const { language, toggleLanguage } = useLanguage();
+  const { settings } = useTheme();
   const { signInWithGoogle, isSigningIn, authError, clearAuthError } = useFirebase();
 
   const topBarItemClass =
-    "inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-[#1F1E1D] hover:bg-[#F0EEE6] transition-colors cursor-pointer whitespace-nowrap shrink-0";
+    "inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-[#1F1E1D] hover:bg-[var(--qc-surface)] transition-colors cursor-pointer whitespace-nowrap shrink-0";
 
   return (
-    <div className="h-dvh overflow-hidden flex flex-col bg-[#FAF9F5] text-[#1F1E1D]">
+    <div className="h-dvh overflow-hidden flex flex-col bg-[var(--qc-bg)] text-[#1F1E1D]">
       {/* Top Bar with Language Switcher */}
-      <header className="w-full bg-[#FAF9F5]/95 backdrop-blur-xs sticky top-0 z-40">
+      <header className="w-full bg-[var(--qc-bg)]/95 backdrop-blur-xs sticky top-0 z-40">
         <div className="w-full px-3 sm:px-5 h-14 flex items-center justify-between">
           <div className="flex items-center gap-1 sm:gap-2">
             <button
@@ -39,8 +41,23 @@ export function LoginWelcomeView() {
       {/* Center Welcome & Google Sign-In Only */}
       <main className="flex-1 flex flex-col items-center justify-center px-6 pb-10">
         <div className="w-full max-w-sm flex flex-col items-center text-center">
+          {settings.appIcon && (
+            <div className="w-16 h-16 rounded-2xl overflow-hidden border border-[var(--qc-border)] shadow-sm mb-4 bg-white">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={settings.appIcon}
+                alt={settings.appName || "App icon"}
+                className="w-full h-full object-cover"
+              />
+            </div>
+          )}
+
           <h1 className="text-3xl sm:text-4xl font-semibold text-[#1F1E1D] tracking-tight">
-            {language === "en" ? "Welcome" : "ยินดีต้อนรับ"}
+            {settings.appName && settings.appName !== "QuizCraft"
+              ? settings.appName
+              : language === "en"
+                ? "Welcome"
+                : "ยินดีต้อนรับ"}
           </h1>
 
           <p className="mt-2.5 text-sm text-[#6B6A65] leading-relaxed">
