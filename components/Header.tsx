@@ -28,7 +28,7 @@ import { PersonaAvatar } from "@/components/PersonaAvatarIcon";
 import { SavedChatSession } from "@/lib/browser-chats";
 import { PWAInstallButton } from "@/components/PWAInstallButton";
 
-export type AppPage = "chat" | "learn";
+export type AppPage = "chat" | "learn" | "plan";
 export type ChatMode = "casual" | "tutor";
 
 interface HeaderProps {
@@ -561,13 +561,28 @@ export function Header({
               id="capsule-tab-learn"
               aria-selected={activePage === "learn"}
               onClick={() => onChangePage("learn")}
-              className={`px-3.5 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-3 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 activePage === "learn"
                   ? "bg-[#1F1E1D] text-white shadow-2xs"
                   : "text-[#6B6A65] hover:text-[#1F1E1D]"
               }`}
             >
               {language === "en" ? "Learn" : "เรียนรู้"}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              id="capsule-tab-plan"
+              aria-selected={activePage === "plan"}
+              onClick={() => onChangePage("plan")}
+              className={`px-3 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                activePage === "plan"
+                  ? "bg-[#1F1E1D] text-white shadow-2xs"
+                  : "text-[#6B6A65] hover:text-[#1F1E1D]"
+              }`}
+            >
+              {language === "en" ? "Plan" : "แผนสอบ"}
             </button>
           </div>
         </div>

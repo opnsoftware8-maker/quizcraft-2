@@ -15,9 +15,11 @@ import { StudyHistoryModal } from "@/components/StudyHistoryModal";
 import { FeedbackModal } from "@/components/FeedbackModal";
 import { VoiceSettingsModal } from "@/components/VoiceSettingsModal";
 import { useOpenSolverCore } from "@/hooks/useOpenSolverCore";
+import dynamic from "next/dynamic";
 import { useChatStream } from "@/hooks/useChatStream";
 import { usePersonas } from "@/hooks/usePersonas";
 import { useStudyHistory } from "@/hooks/useStudyHistory";
+import { useStudyPlanner } from "@/hooks/useStudyPlanner";
 import { useVoiceDubbing } from "@/hooks/useVoiceDubbing";
 import type { StudyHistoryItem } from "@/lib/firestore-study-history";
 import { type ChatUploadedFile, MAX_CHAT_FILES } from "@/lib/chat-files";
@@ -26,6 +28,19 @@ import { useLanguage } from "@/lib/language-context";
 import { useFirebase } from "@/lib/firebase-context";
 import { isValidGeminiApiKeyFormat } from "@/lib/custom-key";
 import { notifyPageVisit } from "@/lib/analytics";
+
+const StudyPlannerView = dynamic(
+  () =>
+    import("@/components/StudyPlannerView").then((m) => m.StudyPlannerView),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex-1 flex items-center justify-center bg-[#FAF9F5] text-[#6B6A65]">
+        <Loader2 className="w-5 h-5 animate-spin" />
+      </div>
+    ),
+  }
+);
 
 function formatMessageForStudio(msg: ChatMessage): string {
   const parts: string[] = [];
@@ -44,7 +59,58 @@ function ChatWorkspace({ userId }: { userId: string }) {
   const { language } = useLanguage();
   const { user } = useFirebase();
   const canUseVoice = Boolean(user?.uid);
-  const core = useOpenSolverCore();
+  const recorderRef = useRef<{
+    recordExamAttempt?: (payload: {
+      subject: string;
+      examTitle: string;
+      correctCount: number;
+      totalQuestions: number;
+      scorePercentage: number;
+      timeSpentSeconds: number;
+      weakConcepts: string[];
+      incorrectItems: {
+        question: string;
+        keyConcept: string;
+        correctText: string;
+        userChoiceText: string;
+      }[];
+    }) => void;
+    recordStudyActivity?: (payload: {
+      kind: "quiz" | "summary" | "flashcards" | "subjective" | "planner_task";
+      subject: string;
+      title: string;
+      durationMinutes: number;
+      itemCount: number;
+    }) => void;
+  }>({});
+
+  const core = useOpenSolverCore({
+    onExamSubmitted: (payload) => recorderRef.current.recordExamAttempt?.(payload),
+    onSummaryGenerated: (payload) =>
+      recorderRef.current.recordStudyActivity?.({
+        kind: "summary",
+        subject: payload.subject,
+        title: payload.title,
+        durationMinutes: payload.durationMinutes,
+        itemCount: 1,
+      }),
+    onFlashcardsGenerated: (payload) =>
+      recorderRef.current.recordStudyActivity?.({
+        kind: "flashcards",
+        subject: payload.topic,
+        title: payload.topic,
+        durationMinutes: Math.max(3, Math.round(payload.count * 0.8)),
+        itemCount: payload.count,
+      }),
+    onSubjectiveGenerated: (payload) =>
+      recorderRef.current.recordStudyActivity?.({
+        kind: "subjective",
+        subject: payload.title,
+        title: payload.title,
+        durationMinutes: Math.max(5, payload.count * 4),
+        itemCount: payload.count,
+      }),
+  });
   const hasCustomVoiceKey = Boolean(
     core.customApiKey &&
       core.customApiKey.trim() &&
@@ -56,6 +122,19 @@ function ChatWorkspace({ userId }: { userId: string }) {
     language,
   });
   const historyState = useStudyHistory(userId);
+  const planner = useStudyPlanner({
+    userId,
+    historyItems: historyState.items,
+    customApiKey: core.customApiKey,
+    language,
+  });
+
+  useEffect(() => {
+    recorderRef.current = {
+      recordExamAttempt: planner.recordExamAttempt,
+      recordStudyActivity: planner.recordStudyActivity,
+    };
+  }, [planner.recordExamAttempt, planner.recordStudyActivity]);
   const [chatMode, setChatMode] = useState<ChatMode>(() => {
     if (typeof window === "undefined") return "tutor";
     try {
@@ -117,9 +196,38 @@ function ChatWorkspace({ userId }: { userId: string }) {
 
   const handleChangePage = (page: AppPage) => {
     if (page === activePage) return;
-    setSlideDirection(page === "learn" ? 1 : -1);
+    const order: Record<AppPage, number> = { chat: 0, learn: 1, plan: 2 };
+    setSlideDirection(order[page] > order[activePage] ? 1 : -1);
     setActivePage(page);
   };
+
+  const handleAskTutorFromPlan = useCallback((prompt: string) => {
+    setChatMode("tutor");
+    try {
+      window.localStorage.setItem("opensolver_chat_mode_v1", "tutor");
+    } catch {
+      // ignore storage errors
+    }
+    setChatInput(prompt);
+    setSlideDirection(-1);
+    setActivePage("chat");
+  }, []);
+
+  const handleStartLearnFromPlan = useCallback(
+    (topicHint: string) => {
+      if (topicHint.trim()) {
+        core.setCustomPrompt(
+          language === "en"
+            ? `Focus questions on: ${topicHint}`
+            : `เน้นโจทย์และประเด็นสำคัญเรื่อง: ${topicHint}`
+        );
+      }
+      core.setCurrentStep("input");
+      setSlideDirection(-1);
+      setActivePage("learn");
+    },
+    [core, language]
+  );
 
   const handleSendChat = useCallback(async () => {
     if (
@@ -440,7 +548,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
                 </div>
               )}
             </motion.main>
-          ) : (
+          ) : activePage === "learn" ? (
             <motion.main
               key="learn-page"
               custom={slideDirection}
@@ -454,6 +562,34 @@ function ChatWorkspace({ userId }: { userId: string }) {
                 core={core}
                 onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
                 onSaveHistoryItem={historyState.saveHistoryItem}
+              />
+            </motion.main>
+          ) : (
+            <motion.main
+              key="plan-page"
+              custom={slideDirection}
+              initial={{ opacity: 0, x: slideDirection * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: slideDirection * -24 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="flex-1 min-h-0 flex flex-col"
+            >
+              <StudyPlannerView
+                plans={planner.plans}
+                analytics={planner.analytics}
+                isEnrichingPlanId={planner.isEnrichingPlanId}
+                plannerError={planner.plannerError}
+                hasCustomKey={Boolean(core.customApiKey)}
+                onDismissError={() => planner.setPlannerError(null)}
+                onCreatePlan={planner.createPlan}
+                onEnrichPlan={(plan) => planner.enrichPlanWithAi(plan)}
+                onToggleTask={planner.toggleTaskCompleted}
+                onRebalancePlan={planner.rebalancePlan}
+                onDeletePlan={planner.deletePlan}
+                onExportJson={planner.exportStudyDataJson}
+                onAskTutor={handleAskTutorFromPlan}
+                onStartLearnPractice={handleStartLearnFromPlan}
+                onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
               />
             </motion.main>
           )}

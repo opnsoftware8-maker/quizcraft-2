@@ -25,7 +25,38 @@ export type FlowStep =
  * Preserved core AI & processing state/handlers for OpenSolver / QuizCraft.
  * Kept intact while the presentation layer transitions to the minimalist chat UI.
  */
-export function useOpenSolverCore() {
+export interface OpenSolverAnalyticsCallbacks {
+  onExamSubmitted?: (payload: {
+    subject: string;
+    examTitle: string;
+    correctCount: number;
+    totalQuestions: number;
+    scorePercentage: number;
+    timeSpentSeconds: number;
+    weakConcepts: string[];
+    incorrectItems: {
+      question: string;
+      keyConcept: string;
+      correctText: string;
+      userChoiceText: string;
+    }[];
+  }) => void;
+  onSummaryGenerated?: (payload: {
+    subject: string;
+    title: string;
+    durationMinutes: number;
+  }) => void;
+  onFlashcardsGenerated?: (payload: {
+    topic: string;
+    count: number;
+  }) => void;
+  onSubjectiveGenerated?: (payload: {
+    title: string;
+    count: number;
+  }) => void;
+}
+
+export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
   const { language } = useLanguage();
 
   const [notesText, setNotesText] = useState<string>("");
@@ -138,6 +169,11 @@ export function useOpenSolverCore() {
       }
 
       setSummaryData(data);
+      callbacks?.onSummaryGenerated?.({
+        subject: data?.subject || "General",
+        title: data?.title || "Summary",
+        durationMinutes: Math.max(3, Number(data?.readingTimeMinutes) || 5),
+      });
       setCurrentStep("summary");
     } catch (err: any) {
       setRetryAction(() => () => handleSummarizeNotes(summaryCustomPrompt));
@@ -280,6 +316,45 @@ export function useOpenSolverCore() {
   ) => {
     setUserAnswers(answers);
     setTimeSpentSeconds(spentSeconds);
+    if (questions.length > 0 && callbacks?.onExamSubmitted) {
+      let correctCount = 0;
+      const weakConcepts: string[] = [];
+      const incorrectItems: {
+        question: string;
+        keyConcept: string;
+        correctText: string;
+        userChoiceText: string;
+      }[] = [];
+
+      questions.forEach((q, idx) => {
+        const picked = answers[idx];
+        if (picked === q.correctIndex) {
+          correctCount++;
+        } else {
+          if (q.keyConcept?.trim()) {
+            weakConcepts.push(q.keyConcept.trim());
+          }
+          incorrectItems.push({
+            question: q.question,
+            keyConcept: q.keyConcept || "",
+            correctText: q.options[q.correctIndex] || "",
+            userChoiceText:
+              picked !== undefined ? q.options[picked] || "" : "",
+          });
+        }
+      });
+
+      callbacks.onExamSubmitted({
+        subject: subjectArea || "General",
+        examTitle: examTitle || "Practice Quiz",
+        correctCount,
+        totalQuestions: questions.length,
+        scorePercentage: Math.round((correctCount / questions.length) * 100),
+        timeSpentSeconds: spentSeconds,
+        weakConcepts,
+        incorrectItems,
+      });
+    }
     setCurrentStep("quiz-result");
   };
 
@@ -319,6 +394,12 @@ export function useOpenSolverCore() {
           (language === "en" ? "Key Concept Flashcards" : "แฟลชการ์ดคีย์เวิร์ด")
       );
       setFlashcards(data.cards || []);
+      if (Array.isArray(data.cards) && data.cards.length > 0) {
+        callbacks?.onFlashcardsGenerated?.({
+          topic: data.topic || "Flashcards",
+          count: data.cards.length,
+        });
+      }
       setCurrentStep("flashcards");
     } catch (err: any) {
       setRetryAction(() => () => handleStartFlashcards(cardCount, promptOverride));
@@ -375,6 +456,12 @@ export function useOpenSolverCore() {
             : "ข้อสอบข้อเขียน & Rubric")
       );
       setSubjectiveQuestions(data.questions || []);
+      if (Array.isArray(data.questions) && data.questions.length > 0) {
+        callbacks?.onSubjectiveGenerated?.({
+          title: data.title || "Subjective Exam",
+          count: data.questions.length,
+        });
+      }
       setCurrentStep("subjective");
     } catch (err: any) {
       setRetryAction(() => () => handleStartSubjective(count, promptOverride));

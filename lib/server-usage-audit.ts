@@ -32,7 +32,8 @@ export type AiEndpointId =
   | "generate-subjective"
   | "grade-subjective"
   | "diagnose-weakness"
-  | "generate-persona-greetings";
+  | "generate-persona-greetings"
+  | "generate-study-plan";
 
 export type AuthCheckStatus =
   | "authenticated"
@@ -695,6 +696,8 @@ function getEndpointThaiLabel(endpoint: AiEndpointId): string {
       return "วิเคราะห์จุดอ่อนหลังสอบ";
     case "generate-persona-greetings":
       return "สร้างคำทักทายตัวละคร (Greeting Batch)";
+    case "generate-study-plan":
+      return "สร้างและปรับแต่งแผนอ่านหนังสือสอบด้วย AI";
     default:
       return endpoint;
   }
