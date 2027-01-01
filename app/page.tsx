@@ -214,19 +214,85 @@ function ChatWorkspace({ userId }: { userId: string }) {
   }, []);
 
   const handleStartLearnFromPlan = useCallback(
-    (topicHint: string) => {
-      if (topicHint.trim()) {
-        core.setCustomPrompt(
-          language === "en"
-            ? `Focus questions on: ${topicHint}`
-            : `เน้นโจทย์และประเด็นสำคัญเรื่อง: ${topicHint}`
-        );
+    (
+      topicHint: string,
+      options?: {
+        suggestedAction?: "quiz" | "flashcards" | "summary" | "chat" | "subjective";
+        subject?: string;
+        sourceNotes?: string;
+        autoStart?: boolean;
       }
-      core.setCurrentStep("input");
+    ) => {
+      const normalizedTopic = topicHint.trim().toLowerCase();
+      const normalizedSubject = (options?.subject || "").trim().toLowerCase();
+
+      const focusPrompt = topicHint.trim()
+        ? language === "en"
+          ? `Focus on: ${topicHint}`
+          : `เน้นโจทย์และประเด็นสำคัญเรื่อง: ${topicHint}`
+        : "";
+      if (focusPrompt) {
+        core.setCustomPrompt(focusPrompt);
+      }
+
+      // Find best available study notes: explicit plan notes -> matching StudyHistory -> current notesText
+      let matchedNotes = (options?.sourceNotes || "").trim();
+      if (matchedNotes.length < 20 && historyState.items.length > 0) {
+        const terms = [normalizedSubject, ...normalizedTopic.split(/[·,/]+/)]
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 2);
+        const matchedItems = historyState.items.filter((item) => {
+          const hay = `${item.subject} ${item.title} ${item.content.slice(0, 400)}`.toLowerCase();
+          return terms.some((term) => hay.includes(term));
+        });
+        if (matchedItems.length > 0) {
+          matchedNotes = matchedItems
+            .slice(0, 3)
+            .map((i) => `${i.title}\n${i.content}`)
+            .join("\n\n---\n\n")
+            .slice(0, 12000);
+        }
+      }
+      if (matchedNotes.length < 20 && core.notesText.trim().length >= 20) {
+        matchedNotes = core.notesText.trim();
+      }
+
       setSlideDirection(-1);
       setActivePage("learn");
+
+      if (options?.autoStart && matchedNotes.length >= 20) {
+        core.setNotesText(matchedNotes);
+        const action = options.suggestedAction || "quiz";
+        if (action === "flashcards") {
+          void core.handleStartFlashcards(10, focusPrompt, matchedNotes);
+          return;
+        }
+        if (action === "summary") {
+          void core.handleSummarizeNotes(focusPrompt, matchedNotes);
+          return;
+        }
+        if (action === "subjective") {
+          void core.handleStartSubjective(3, focusPrompt, matchedNotes);
+          return;
+        }
+        void core.handleStartQuiz({
+          questionCount: 10,
+          difficulty: "mixed",
+          timerMinutes: 15,
+          customPrompt: focusPrompt,
+          notesOverride: matchedNotes,
+        });
+        return;
+      }
+
+      if (matchedNotes.length >= 20) {
+        core.setNotesText(matchedNotes);
+        core.setCurrentStep("mode-select");
+      } else {
+        core.setCurrentStep("input");
+      }
     },
-    [core, language]
+    [core, historyState.items, language]
   );
 
   const handleSendChat = useCallback(async () => {

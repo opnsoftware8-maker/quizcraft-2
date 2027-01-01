@@ -59,6 +59,7 @@ interface StudyPlannerViewProps {
     includeRestDays: boolean;
     topics: StudyTopicInput[];
     enrichWithAi: boolean;
+    sourceNotes?: string;
   }) => Promise<StudyPlan>;
   onEnrichPlan: (plan: StudyPlan) => Promise<StudyPlan | null>;
   onToggleTask: (planId: string, taskId: string) => void;
@@ -69,7 +70,15 @@ interface StudyPlannerViewProps {
   onDeletePlan: (planId: string) => void;
   onExportJson: () => void;
   onAskTutor: (prompt: string) => void;
-  onStartLearnPractice: (topicHint: string) => void;
+  onStartLearnPractice: (
+    topicHint: string,
+    options?: {
+      suggestedAction?: StudyPlanTask["suggestedAction"];
+      subject?: string;
+      sourceNotes?: string;
+      autoStart?: boolean;
+    }
+  ) => void;
   onOpenApiKeyModal: () => void;
 }
 
@@ -87,6 +96,7 @@ export function StudyPlannerView({
   onExportJson,
   onAskTutor,
   onStartLearnPractice,
+  onOpenApiKeyModal,
 }: StudyPlannerViewProps) {
   const { language } = useLanguage();
   const isEn = language === "en";
@@ -110,6 +120,7 @@ export function StudyPlannerView({
   const [targetScore, setTargetScore] = useState(80);
   const [includeRestDays, setIncludeRestDays] = useState(true);
   const [enrichWithAi, setEnrichWithAi] = useState(true);
+  const [sourceNotes, setSourceNotes] = useState("");
   const [isCreating, setIsCreating] = useState(false);
   const [draftTopics, setDraftTopics] = useState<StudyTopicInput[]>([
     { id: "t_init_1", name: "", confidence: 2, weight: 3 },
@@ -212,11 +223,15 @@ export function StudyPlannerView({
         includeRestDays,
         topics: validTopics,
         enrichWithAi,
+        sourceNotes: sourceNotes.trim()
+          ? sourceNotes.trim().slice(0, 12000)
+          : undefined,
       });
       setSelectedPlanId(created.id);
       setIsCreatorOpen(false);
       setExamName("");
       setSubject("");
+      setSourceNotes("");
       setDraftTopics([
         { id: `t_${Date.now()}_1`, name: "", confidence: 2, weight: 3 },
         { id: `t_${Date.now()}_2`, name: "", confidence: 3, weight: 2 },
@@ -400,7 +415,14 @@ export function StudyPlannerView({
                 <>
                   <button
                     type="button"
-                    onClick={() => onStartLearnPractice(task.topicLabel)}
+                    onClick={() =>
+                      onStartLearnPractice(task.topicLabel, {
+                        suggestedAction: task.suggestedAction,
+                        subject: plan.subject,
+                        sourceNotes: plan.sourceNotes,
+                        autoStart: true,
+                      })
+                    }
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1F1E1D] hover:bg-[#33322F] text-white text-[11px] font-medium cursor-pointer"
                   >
                     <BookOpen className="w-3 h-3" />
@@ -411,11 +433,15 @@ export function StudyPlannerView({
                           : "ไปสรุปย่อ"
                         : task.suggestedAction === "flashcards"
                           ? isEn
-                            ? "Flashcards"
-                            : "เปิดแฟลชการ์ด"
-                          : isEn
-                            ? "Practice Quiz"
-                            : "ไปทำข้อสอบ"}
+                            ? "Auto Flashcards"
+                            : "สุ่มแฟลชการ์ด"
+                          : task.suggestedAction === "subjective"
+                            ? isEn
+                              ? "Written Drill"
+                              : "ฝึกข้อเขียน"
+                            : isEn
+                              ? "Auto Quiz"
+                              : "สุ่มข้อสอบ"}
                     </span>
                   </button>
                   <button
@@ -608,13 +634,24 @@ export function StudyPlannerView({
         {plannerError && (
           <div className="bg-[#F8E9E7] border border-[#E6C5C1] rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-[#8E2B22]">
             <span>{plannerError}</span>
-            <button
-              type="button"
-              onClick={onDismissError}
-              className="font-medium underline cursor-pointer shrink-0"
-            >
-              {isEn ? "Dismiss" : "ปิด"}
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              {/api\s*key/i.test(plannerError) && (
+                <button
+                  type="button"
+                  onClick={onOpenApiKeyModal}
+                  className="font-medium underline cursor-pointer"
+                >
+                  {isEn ? "Set API Key" : "ตั้งค่า API Key"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onDismissError}
+                className="font-medium underline cursor-pointer"
+              >
+                {isEn ? "Dismiss" : "ปิด"}
+              </button>
+            </div>
           </div>
         )}
 
@@ -710,7 +747,7 @@ export function StudyPlannerView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <label className="space-y-1 text-xs sm:col-span-2">
                     <span className="font-medium text-[#1F1E1D]">
                       {isEn ? "Exam Name" : "ชื่อการสอบ"} *
@@ -731,7 +768,7 @@ export function StudyPlannerView({
 
                   <label className="space-y-1 text-xs">
                     <span className="font-medium text-[#1F1E1D]">
-                      {isEn ? "Exam Date" : "วันสอบ"} *
+                      {isEn ? "Exam Date" : "สอบวันไหน"} *
                     </span>
                     <input
                       type="date"
@@ -739,6 +776,25 @@ export function StudyPlannerView({
                       min={addDaysToDateKey(todayKey, 1)}
                       value={examDateKey}
                       onChange={(e) => setExamDateKey(e.target.value)}
+                      className="w-full rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] px-3 py-2 text-sm text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D]"
+                    />
+                  </label>
+
+                  <label className="space-y-1 text-xs">
+                    <span className="font-medium text-[#1F1E1D]">
+                      {isEn ? "Days Left" : "เหลือกี่วัน"}
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={previewHorizon}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        if (!Number.isFinite(raw)) return;
+                        const clamped = Math.max(1, Math.min(365, Math.round(raw)));
+                        setExamDateKey(addDaysToDateKey(todayKey, clamped));
+                      }}
                       className="w-full rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] px-3 py-2 text-sm text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D]"
                     />
                   </label>
@@ -922,6 +978,26 @@ export function StudyPlannerView({
                     <span>{isEn ? "Add topic" : "เพิ่มหัวข้อ"}</span>
                   </button>
                 </div>
+
+                {/* Optional Source Notes for Auto Daily Quiz/Flashcards */}
+                <label className="block space-y-1 text-xs">
+                  <span className="font-medium text-[#1F1E1D]">
+                    {isEn
+                      ? "Reference notes for daily quizzes & flashcards (optional)"
+                      : "โน้ต/เนื้อหาอ้างอิงสำหรับสุ่มข้อสอบและแฟลชการ์ดประจำวัน (ถ้ามี)"}
+                  </span>
+                  <textarea
+                    rows={3}
+                    value={sourceNotes}
+                    onChange={(e) => setSourceNotes(e.target.value)}
+                    placeholder={
+                      isEn
+                        ? "Paste key notes here so clicking a daily task automatically generates a quiz or flashcard deck. If left blank, QuizCraft will try matching your saved Study History."
+                        : "วางเนื้อหาบทเรียนที่นี่เพื่อให้กดภารกิจประจำวันแล้วสุ่มข้อสอบ/แฟลชการ์ดอัตโนมัติได้ทันที (หากเว้นว่าง ระบบจะดึงจากประวัติการเรียนที่ตรงวิชาให้อัตโนมัติ)"
+                    }
+                    className="w-full rounded-xl border border-[#DFDDD6] bg-[#FAF9F5] px-3 py-2 text-xs text-[#1F1E1D] focus:outline-none focus:border-[#1F1E1D] resize-y"
+                  />
+                </label>
 
                 {/* Options */}
                 <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-[#1F1E1D]">

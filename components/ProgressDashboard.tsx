@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { scaleLinear, scalePoint } from "d3-scale";
 import { line as d3Line, area as d3Area, curveMonotoneX } from "d3-shape";
 import {
@@ -48,11 +48,19 @@ export function ProgressDashboard({
     ? diffDaysBetweenKeys(todayKey, activePlan.examDateKey)
     : null;
 
+  const [selectedSubject, setSelectedSubject] = useState<string>("__all__");
   const targetScore = activePlan?.targetScore ?? 80;
+
+  const filteredScoreTrend = useMemo(() => {
+    if (selectedSubject === "__all__") return analytics.scoreTrend;
+    return analytics.scoreTrend.filter(
+      (pt) => pt.subject.toLowerCase() === selectedSubject.toLowerCase()
+    );
+  }, [analytics.scoreTrend, selectedSubject]);
 
   // Build crisp SVG score trend chart using already-installed d3-scale / d3-shape
   const chart = useMemo(() => {
-    const points = analytics.scoreTrend;
+    const points = filteredScoreTrend;
     if (points.length === 0) return null;
 
     const width = 640;
@@ -95,7 +103,7 @@ export function ProgressDashboard({
       areaD,
       points,
     };
-  }, [analytics.scoreTrend]);
+  }, [filteredScoreTrend]);
 
   const heatmapColorClass = (intensity: 0 | 1 | 2 | 3 | 4) => {
     switch (intensity) {
@@ -270,7 +278,7 @@ export function ProgressDashboard({
           </div>
           <p className="text-[11px] text-[#8C8A84] mt-1 truncate">
             {activePlan
-              ? activePlan.examName
+              ? `${formatDuration(analytics.totalStudyMinutes)} · ${activePlan.examName}`
               : isEn
                 ? "No active exam plan"
                 : "ยังไม่ได้ตั้งวันสอบ"}
@@ -384,6 +392,36 @@ export function ProgressDashboard({
               {isEn ? "Target" : "เป้า"} {targetScore}%
             </span>
           </div>
+
+          {analytics.subjectStats.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-2 no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setSelectedSubject("__all__")}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                  selectedSubject === "__all__"
+                    ? "bg-[#1F1E1D] text-white border-[#1F1E1D]"
+                    : "bg-[#FAF9F5] text-[#6B6A65] border-[#E5E3DC] hover:text-[#1F1E1D]"
+                }`}
+              >
+                {isEn ? "All subjects" : "ทุกวิชา"}
+              </button>
+              {analytics.subjectStats.map((stat) => (
+                <button
+                  key={stat.subject}
+                  type="button"
+                  onClick={() => setSelectedSubject(stat.subject)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                    selectedSubject === stat.subject
+                      ? "bg-[#1F1E1D] text-white border-[#1F1E1D]"
+                      : "bg-[#FAF9F5] text-[#6B6A65] border-[#E5E3DC] hover:text-[#1F1E1D]"
+                  }`}
+                >
+                  {stat.subject} ({stat.avgScore}%)
+                </button>
+              ))}
+            </div>
+          )}
 
           {chart ? (
             <div className="w-full overflow-x-auto">

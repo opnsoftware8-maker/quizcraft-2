@@ -133,8 +133,15 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
     setApiError(null);
   };
 
-  const handleSummarizeNotes = async (summaryCustomPrompt?: string) => {
-    if (notesText.trim().length < 20) return;
+  const handleSummarizeNotes = async (
+    summaryCustomPrompt?: string,
+    notesOverride?: string
+  ) => {
+    const activeNotes = notesOverride !== undefined ? notesOverride : notesText;
+    if (activeNotes.trim().length < 20) return;
+    if (notesOverride !== undefined) {
+      setNotesText(notesOverride);
+    }
     setIsSummarizing(true);
     setApiError(null);
 
@@ -152,7 +159,7 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
           ...getCustomApiHeaders(customApiKey),
         },
         body: JSON.stringify({
-          notes: notesText,
+          notes: activeNotes,
           customPrompt: promptToSend,
           language,
         }),
@@ -176,7 +183,7 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
       });
       setCurrentStep("summary");
     } catch (err: any) {
-      setRetryAction(() => () => handleSummarizeNotes(summaryCustomPrompt));
+      setRetryAction(() => () => handleSummarizeNotes(summaryCustomPrompt, notesOverride));
       setApiError(
         err.message ||
           (language === "en"
@@ -250,7 +257,13 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
     difficulty: "recall" | "analysis" | "mixed" | "olympiad";
     timerMinutes: number;
     customPrompt?: string;
+    notesOverride?: string;
   }) => {
+    const activeNotes =
+      opts.notesOverride !== undefined ? opts.notesOverride : notesText;
+    if (opts.notesOverride !== undefined) {
+      setNotesText(opts.notesOverride);
+    }
     setIsLoading(true);
     setApiError(null);
 
@@ -268,7 +281,7 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
           ...getCustomApiHeaders(customApiKey),
         },
         body: JSON.stringify({
-          notes: notesText,
+          notes: activeNotes,
           questionCount: opts.questionCount,
           difficulty: opts.difficulty,
           customPrompt: promptToSend,
@@ -358,7 +371,15 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
     setCurrentStep("quiz-result");
   };
 
-  const handleStartFlashcards = async (cardCount: number, promptOverride?: string) => {
+  const handleStartFlashcards = async (
+    cardCount: number,
+    promptOverride?: string,
+    notesOverride?: string
+  ) => {
+    const activeNotes = notesOverride !== undefined ? notesOverride : notesText;
+    if (notesOverride !== undefined) {
+      setNotesText(notesOverride);
+    }
     setIsLoading(true);
     setApiError(null);
 
@@ -374,7 +395,7 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
           ...getCustomApiHeaders(customApiKey),
         },
         body: JSON.stringify({
-          notes: notesText,
+          notes: activeNotes,
           count: cardCount,
           customPrompt: promptToSend,
           language,
@@ -402,7 +423,7 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
       }
       setCurrentStep("flashcards");
     } catch (err: any) {
-      setRetryAction(() => () => handleStartFlashcards(cardCount, promptOverride));
+      setRetryAction(() => () => handleStartFlashcards(cardCount, promptOverride, notesOverride));
       setApiError(
         err.message ||
           (language === "en"
@@ -414,7 +435,15 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
     }
   };
 
-  const handleStartSubjective = async (count: number, promptOverride?: string) => {
+  const handleStartSubjective = async (
+    count: number,
+    promptOverride?: string,
+    notesOverride?: string
+  ) => {
+    const activeNotes = notesOverride !== undefined ? notesOverride : notesText;
+    if (notesOverride !== undefined) {
+      setNotesText(notesOverride);
+    }
     setIsLoading(true);
     setApiError(null);
 
@@ -432,7 +461,7 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
           ...getCustomApiHeaders(customApiKey),
         },
         body: JSON.stringify({
-          notes: notesText,
+          notes: activeNotes,
           count,
           customPrompt: promptToSend,
           language,
@@ -464,7 +493,7 @@ export function useOpenSolverCore(callbacks?: OpenSolverAnalyticsCallbacks) {
       }
       setCurrentStep("subjective");
     } catch (err: any) {
-      setRetryAction(() => () => handleStartSubjective(count, promptOverride));
+      setRetryAction(() => () => handleStartSubjective(count, promptOverride, notesOverride));
       setApiError(
         err.message ||
           (language === "en"
