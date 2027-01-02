@@ -18,31 +18,46 @@ import {
   ArrowRight,
   BarChart3,
   Calendar,
+  Check,
+  Trash2,
 } from "lucide-react";
-import { AnalyticsSummary, StudyPlan } from "@/types/study-plan";
+import {
+  AnalyticsSummary,
+  MistakeBankItem,
+  StudyPlan,
+} from "@/types/study-plan";
 import { diffDaysBetweenKeys, toLocalDateKey } from "@/lib/study-scheduler";
 import { useLanguage } from "@/lib/language-context";
 
 interface ProgressDashboardProps {
   analytics: AnalyticsSummary;
   activePlan: StudyPlan | null;
+  mistakes: MistakeBankItem[];
   onGoToPlan: () => void;
   onRebalancePlan: (planId: string) => void;
   onAskTutor: (prompt: string) => void;
   onStartLearnPractice: (topicHint: string) => void;
+  onRepairMistakes: (items: MistakeBankItem[]) => void;
+  onToggleMistakeResolved: (mistakeId: string) => void;
+  onDeleteMistake: (mistakeId: string) => void;
 }
 
 export function ProgressDashboard({
   analytics,
   activePlan,
+  mistakes,
   onGoToPlan,
   onRebalancePlan,
   onAskTutor,
   onStartLearnPractice,
+  onRepairMistakes,
+  onToggleMistakeResolved,
+  onDeleteMistake,
 }: ProgressDashboardProps) {
   const { language } = useLanguage();
   const isEn = language === "en";
   const todayKey = toLocalDateKey();
+  const unresolvedMistakes = mistakes.filter((m) => !m.resolved);
 
   const daysUntilExam = activePlan
     ? diffDaysBetweenKeys(todayKey, activePlan.examDateKey)
@@ -731,6 +746,151 @@ export function ProgressDashboard({
           </div>
         </div>
       )}
+
+      {/* Mistake Bank + Targeted Repair Quiz */}
+      <div className="bg-white border border-[#E5E3DC] rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[#1F1E1D] flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#8E2B22]" />
+              <span>
+                {isEn ? "Mistake Bank" : "คลังข้อผิดพลาดอัตโนมัติ"}
+              </span>
+              {unresolvedMistakes.length > 0 && (
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#F8E9E7] text-[#8E2B22] border border-[#E6C5C1]">
+                  {unresolvedMistakes.length} {isEn ? "to fix" : "ข้อที่ต้องซ่อม"}
+                </span>
+              )}
+            </h3>
+            <p className="text-xs text-[#6B6A65] mt-0.5">
+              {isEn
+                ? "Automatically collects questions you missed so you can generate a targeted repair quiz."
+                : "รวบรวมข้อที่เคยทำผิดจากทุกชุดไว้ที่เดียว เพื่อกดสร้างข้อสอบซ่อมเฉพาะจุดที่อ่อน"}
+            </p>
+          </div>
+
+          {unresolvedMistakes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onRepairMistakes(unresolvedMistakes.slice(0, 12))}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F1E1D] hover:bg-[#33322F] text-white text-xs font-medium cursor-pointer shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {isEn
+                  ? `Repair Quiz (${Math.min(12, unresolvedMistakes.length)})`
+                  : `สร้างข้อสอบซ่อมจุดที่ผิด (${Math.min(12, unresolvedMistakes.length)} ข้อ)`}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {mistakes.length === 0 ? (
+          <div className="rounded-xl bg-[#FAF9F5] border border-dashed border-[#DFDDD6] p-6 text-center text-xs text-[#6B6A65]">
+            {isEn
+              ? "No missed questions saved yet. When you answer a quiz question incorrectly, it will be added here automatically."
+              : "ยังไม่มีข้อผิดพลาดที่บันทึกไว้ เมื่อทำข้อสอบในแท็บ \"เรียนรู้\" แล้วมีข้อที่ตอบผิด ระบบจะเก็บมาไว้ที่นี่ให้อัตโนมัติ"}
+          </div>
+        ) : (
+          <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+            {mistakes.slice(0, 20).map((m) => (
+              <div
+                key={m.id}
+                className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
+                  m.resolved
+                    ? "bg-[#F5F3EC] border-[#E5E3DC] opacity-65"
+                    : "bg-[#FAF9F5] border-[#E5E3DC]"
+                }`}
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-white border border-[#DFDDD6] text-[#1F1E1D]">
+                      {m.subject}
+                    </span>
+                    {m.keyConcept && (
+                      <span className="text-[11px] text-[#6B6A65]">
+                        {m.keyConcept}
+                      </span>
+                    )}
+                    <span className="text-[11px] font-medium text-[#8E2B22]">
+                      {isEn
+                        ? `Missed ${m.missCount}x`
+                        : `ผิด ${m.missCount} ครั้ง`}
+                    </span>
+                  </div>
+                  <p
+                    className={`text-sm font-medium text-[#1F1E1D] leading-snug ${
+                      m.resolved ? "line-through" : ""
+                    }`}
+                  >
+                    {m.question}
+                  </p>
+                  {m.correctText && (
+                    <p className="text-xs text-[#26543A]">
+                      {isEn ? "Answer: " : "เฉลย: "}
+                      {m.correctText}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAskTutor(
+                        isEn
+                          ? `I got this question wrong (${m.subject}): "${m.question}". Correct answer is "${m.correctText}". Explain clearly why, and test me with 1 similar question.`
+                          : `ฉันทำข้อนี้ผิด (${m.subject}): "${m.question}" เฉลยคือ "${m.correctText}" ช่วยอธิบายให้เข้าใจง่ายๆ แล้วออกโจทย์คล้ายๆ กันอีก 1 ข้อให้ลองทำ`
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#DFDDD6] bg-white hover:bg-[#EFECE4] text-[11px] font-medium text-[#1F1E1D] cursor-pointer"
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    <span>{isEn ? "Tutor" : "ติว"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleMistakeResolved(m.id)}
+                    title={
+                      m.resolved
+                        ? isEn
+                          ? "Mark unresolved"
+                          : "ย้ายกลับไปทวน"
+                        : isEn
+                          ? "Mark mastered"
+                          : "เข้าใจแล้ว"
+                    }
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
+                      m.resolved
+                        ? "bg-[#E7F0EA] text-[#26543A] border-[#C6DDCE]"
+                        : "bg-white hover:bg-[#EFECE4] text-[#1F1E1D] border-[#DFDDD6]"
+                    }`}
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>
+                      {m.resolved
+                        ? isEn
+                          ? "Fixed"
+                          : "ซ่อมแล้ว"
+                        : isEn
+                          ? "Got it"
+                          : "เข้าใจแล้ว"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteMistake(m.id)}
+                    aria-label={isEn ? "Delete mistake" : "ลบรายการ"}
+                    className="p-1.5 rounded-lg text-[#8C8A84] hover:text-[#8E2B22] hover:bg-white cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

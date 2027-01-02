@@ -24,6 +24,19 @@ export interface ExamAttemptIncorrectItem {
   userChoiceText: string;
 }
 
+export interface MistakeBankItem {
+  id: string;
+  subject: string;
+  examTitle: string;
+  question: string;
+  keyConcept: string;
+  correctText: string;
+  userChoiceText: string;
+  missCount: number;
+  lastMissedMs: number;
+  resolved: boolean;
+}
+
 export interface ExamAttemptRecord {
   id: string;
   source: "live" | "history";

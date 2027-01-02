@@ -6,6 +6,7 @@ import { getFirebaseAuthHeaders } from "@/lib/auth-headers";
 import { getCustomApiHeaders } from "@/lib/custom-key";
 import {
   ExamAttemptRecord,
+  MistakeBankItem,
   StudyActivityRecord,
   StudyPlan,
   StudyTopicInput,
@@ -15,9 +16,12 @@ import {
   appendStudyActivity,
   buildStudyDataExportPayload,
   loadExamAttempts,
+  loadMistakeBank,
   loadStudyActivities,
   loadStudyPlans,
+  saveMistakeBank,
   saveStudyPlans,
+  upsertMistakesFromAttempt,
 } from "@/lib/study-storage";
 import {
   buildEvidenceBasedStudyPlan,
@@ -51,6 +55,7 @@ export function useStudyPlanner(params: {
   const [liveAttempts, setLiveAttempts] = useState<ExamAttemptRecord[]>([]);
   const [activities, setActivities] = useState<StudyActivityRecord[]>([]);
   const [plans, setPlans] = useState<StudyPlan[]>([]);
+  const [mistakes, setMistakes] = useState<MistakeBankItem[]>([]);
   const [isHydrated, setIsHydrated] = useState(false);
   const [isEnrichingPlanId, setIsEnrichingPlanId] = useState<string | null>(null);
   const [plannerError, setPlannerError] = useState<string | null>(null);
@@ -60,6 +65,7 @@ export function useStudyPlanner(params: {
       setLiveAttempts(loadExamAttempts(userId));
       setActivities(loadStudyActivities(userId));
       setPlans(loadStudyPlans(userId));
+      setMistakes(loadMistakeBank(userId));
       setIsHydrated(true);
     }, 0);
     return () => clearTimeout(timer);
@@ -88,6 +94,9 @@ export function useStudyPlanner(params: {
       };
       const nextAttempts = appendExamAttempt(userId, record);
       setLiveAttempts(nextAttempts);
+
+      const nextMistakes = upsertMistakesFromAttempt(userId, record);
+      setMistakes(nextMistakes);
 
       const estMins =
         attempt.timeSpentSeconds > 0
@@ -362,9 +371,30 @@ export function useStudyPlanner(params: {
     URL.revokeObjectURL(url);
   }, [userId]);
 
+  const toggleMistakeResolved = useCallback(
+    (mistakeId: string) => {
+      const next = mistakes.map((m) =>
+        m.id === mistakeId ? { ...m, resolved: !m.resolved } : m
+      );
+      setMistakes(next);
+      saveMistakeBank(userId, next);
+    },
+    [mistakes, userId]
+  );
+
+  const deleteMistake = useCallback(
+    (mistakeId: string) => {
+      const next = mistakes.filter((m) => m.id !== mistakeId);
+      setMistakes(next);
+      saveMistakeBank(userId, next);
+    },
+    [mistakes, userId]
+  );
+
   return {
     isHydrated,
     plans,
+    mistakes,
     liveAttempts,
     activities,
     analytics,
@@ -378,6 +408,8 @@ export function useStudyPlanner(params: {
     toggleTaskCompleted,
     rebalancePlan,
     deletePlan,
+    toggleMistakeResolved,
+    deleteMistake,
     exportStudyDataJson,
   };
 }

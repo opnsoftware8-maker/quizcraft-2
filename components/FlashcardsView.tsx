@@ -1,25 +1,32 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
-  RotateCcw,
-  CheckCircle2,
-  XCircle,
   ChevronLeft,
   ChevronRight,
   Shuffle,
   Quote,
   AlertTriangle,
-  Layers,
-  Sparkles,
-  Award,
   Check,
   AlertCircle,
   Download,
+  Clock,
 } from "lucide-react";
 import { Flashcard } from "@/types/exam";
 import { useLanguage } from "@/lib/language-context";
+import { useFirebase } from "@/lib/firebase-context";
 import { SaveToHistoryButton } from "@/components/SaveToHistoryButton";
+import {
+  SrsCardState,
+  SrsRating,
+  computeNextSrsState,
+  formatIntervalShort,
+  isSrsCardDue,
+  loadSrsCardMap,
+  makeFlashcardSrsKey,
+  previewSrsIntervals,
+  saveSrsCardMap,
+} from "@/lib/srs-flashcards";
 
 interface FlashcardsViewProps {
   topic: string;
@@ -35,46 +42,105 @@ export function FlashcardsView({
   topic,
   cards,
   onExit,
-  hasCustomKey = false,
-  onOpenApiKeyModal = () => {},
   onSaveToHistory,
   isSavedToHistory = false,
 }: FlashcardsViewProps) {
   const { language } = useLanguage();
+  const { user } = useFirebase();
+  const srsUserId = user?.uid || "default";
+
   const [cardList, setCardList] = useState<Flashcard[]>(cards);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [isFlipped, setIsFlipped] = useState<boolean>(false);
   const [mastery, setMastery] = useState<Record<string, boolean>>({});
+  const [srsMap, setSrsMap] = useState<Record<string, SrsCardState>>(() =>
+    loadSrsCardMap(srsUserId)
+  );
+  const [onlyDue, setOnlyDue] = useState<boolean>(false);
   const [exportedMsg, setExportedMsg] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const currentCard = cardList[currentIndex];
-  const total = cardList.length;
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSrsMap(loadSrsCardMap(srsUserId));
+      setNowMs(Date.now());
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [srsUserId]);
+
+  const dueCount = useMemo(
+    () =>
+      cardList.filter((c) =>
+        isSrsCardDue(srsMap[makeFlashcardSrsKey(c.term)], nowMs)
+      ).length,
+    [cardList, srsMap, nowMs]
+  );
+
+  const visibleCards = useMemo(() => {
+    if (!onlyDue) return cardList;
+    const due = cardList.filter((c) =>
+      isSrsCardDue(srsMap[makeFlashcardSrsKey(c.term)], nowMs)
+    );
+    return due.length > 0 ? due : cardList;
+  }, [cardList, onlyDue, srsMap, nowMs]);
+
+  const total = visibleCards.length;
+  const safeIndex = total > 0 ? currentIndex % total : 0;
+  const currentCard = visibleCards[safeIndex];
 
   const masteredCount = Object.values(mastery).filter(Boolean).length;
-  const masteryPercentage = total > 0 ? Math.round((masteredCount / total) * 100) : 0;
+  const masteryPercentage =
+    cardList.length > 0
+      ? Math.round((masteredCount / cardList.length) * 100)
+      : 0;
+
+  const currentSrsKey = currentCard
+    ? makeFlashcardSrsKey(currentCard.term)
+    : "";
+  const currentSrsState = currentSrsKey ? srsMap[currentSrsKey] : undefined;
+  const intervalPreviews = useMemo(
+    () =>
+      currentSrsKey
+        ? previewSrsIntervals(currentSrsState, currentSrsKey, language)
+        : { 1: "", 2: "", 3: "", 4: "" },
+    [currentSrsKey, currentSrsState, language]
+  );
 
   const handleFlip = () => {
-    setIsFlipped(!isFlipped);
+    setIsFlipped((prev) => !prev);
   };
 
-  const handleNext = () => {
+  const handleNext = useCallback(() => {
+    if (total === 0) return;
     setIsFlipped(false);
     setCurrentIndex((prev) => (prev + 1) % total);
-  };
+  }, [total]);
 
-  const handlePrev = () => {
+  const handlePrev = useCallback(() => {
+    if (total === 0) return;
     setIsFlipped(false);
     setCurrentIndex((prev) => (prev - 1 + total) % total);
-  };
+  }, [total]);
 
-  const markMastery = (isMastered: boolean) => {
-    if (!currentCard) return;
-    setMastery((prev) => ({
-      ...prev,
-      [currentCard.id]: isMastered,
-    }));
-    handleNext();
-  };
+  const rateCardSrs = useCallback(
+    (rating: SrsRating) => {
+      if (!currentCard) return;
+      const key = makeFlashcardSrsKey(currentCard.term);
+      const now = Date.now();
+      const updated = computeNextSrsState(srsMap[key], key, rating, now);
+      const nextMap = { ...srsMap, [key]: updated };
+      setSrsMap(nextMap);
+      saveSrsCardMap(srsUserId, nextMap);
+      setNowMs(now);
+
+      setMastery((prev) => ({
+        ...prev,
+        [currentCard.id]: rating >= 3,
+      }));
+      handleNext();
+    },
+    [currentCard, handleNext, srsMap, srsUserId]
+  );
 
   const handleShuffle = () => {
     setIsFlipped(false);
@@ -96,8 +162,11 @@ export function FlashcardsView({
       return `${front}\t${back}\tQuizCraft_${topic.replace(/\s+/g, "_")}`;
     });
 
-    const fileContent = `#separator:tab\n#html:true\n#tags column:3\n` + ankiRows.join("\n");
-    const blob = new Blob([fileContent], { type: "text/tab-separated-values;charset=utf-8" });
+    const fileContent =
+      `#separator:tab\n#html:true\n#tags column:3\n` + ankiRows.join("\n");
+    const blob = new Blob([fileContent], {
+      type: "text/tab-separated-values;charset=utf-8",
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -115,45 +184,47 @@ export function FlashcardsView({
     setTimeout(() => setExportedMsg(null), 3000);
   };
 
-  // Keyboard shortcuts for Desktop & Tablet
-  React.useEffect(() => {
+  // Keyboard shortcuts for Desktop & Tablet (Space, Arrows, 1-4 SRS ratings)
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
       if (e.code === "Space") {
         e.preventDefault();
         setIsFlipped((prev) => !prev);
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        setIsFlipped(false);
-        setCurrentIndex((prev) => (prev + 1) % (cardList.length || 1));
+        handleNext();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        setIsFlipped(false);
-        setCurrentIndex((prev) => (prev - 1 + (cardList.length || 1)) % (cardList.length || 1));
+        handlePrev();
       } else if (e.key === "1") {
         e.preventDefault();
-        if (currentCard) {
-          setMastery((prev) => ({ ...prev, [currentCard.id]: false }));
-          setIsFlipped(false);
-          setCurrentIndex((prev) => (prev + 1) % (cardList.length || 1));
-        }
+        rateCardSrs(1);
       } else if (e.key === "2") {
         e.preventDefault();
-        if (currentCard) {
-          setMastery((prev) => ({ ...prev, [currentCard.id]: true }));
-          setIsFlipped(false);
-          setCurrentIndex((prev) => (prev + 1) % (cardList.length || 1));
-        }
+        rateCardSrs(2);
+      } else if (e.key === "3") {
+        e.preventDefault();
+        rateCardSrs(3);
+      } else if (e.key === "4") {
+        e.preventDefault();
+        rateCardSrs(4);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [currentIndex, cardList, currentCard]);
+  }, [handleNext, handlePrev, rateCardSrs]);
 
   if (!currentCard) return null;
 
   const isCurrentMastered = mastery[currentCard.id] === true;
   const isCurrentReview = mastery[currentCard.id] === false;
+  const isDue = isSrsCardDue(currentSrsState, nowMs);
 
   return (
     <div className="max-w-4xl mx-auto space-y-5 pb-10">
@@ -205,16 +276,37 @@ export function FlashcardsView({
         </div>
       )}
 
-      {/* Progress and Mastery Bar */}
+      {/* Progress, SRS Due Filter, and Mastery Bar */}
       <div className="bg-white rounded-2xl border border-[#E5E3DC] p-4 sm:p-5 space-y-2.5">
-        <div className="flex items-center justify-between text-xs sm:text-sm">
-          <span className="font-medium text-[#1F1E1D]">
-            {language === "en" ? `Card ${currentIndex + 1} of ${total}` : `การ์ดที่ ${currentIndex + 1} จาก ${total} ใบ`}
-          </span>
+        <div className="flex items-center justify-between gap-2 flex-wrap text-xs sm:text-sm">
+          <div className="flex items-center gap-2.5">
+            <span className="font-medium text-[#1F1E1D]">
+              {language === "en"
+                ? `Card ${safeIndex + 1} of ${total}`
+                : `การ์ดที่ ${safeIndex + 1} จาก ${total} ใบ`}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyDue((prev) => !prev);
+                setCurrentIndex(0);
+                setIsFlipped(false);
+              }}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                onlyDue
+                  ? "bg-[#1F1E1D] text-white border-[#1F1E1D]"
+                  : "bg-[#FAF9F5] text-[#6B6A65] border-[#DFDDD6] hover:text-[#1F1E1D]"
+              }`}
+            >
+              {language === "en"
+                ? `Due only (${dueCount})`
+                : `เฉพาะถึงรอบทวน (${dueCount})`}
+            </button>
+          </div>
           <span className="text-[#1F1E1D] font-mono font-semibold">
             {language === "en"
-              ? `Mastered: ${masteredCount}/${total} (${masteryPercentage}%)`
-              : `แม่นยำแล้ว ${masteredCount}/${total} (${masteryPercentage}%)`}
+              ? `Mastered: ${masteredCount}/${cardList.length} (${masteryPercentage}%)`
+              : `แม่นยำแล้ว ${masteredCount}/${cardList.length} (${masteryPercentage}%)`}
           </span>
         </div>
         <div className="w-full bg-[#EFECE4] h-2 rounded-full overflow-hidden">
@@ -238,7 +330,7 @@ export function FlashcardsView({
           }`}
         >
           {/* Card Top Information */}
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs font-medium tracking-wider uppercase text-[#6B6A65]">
               {isFlipped
                 ? language === "en"
@@ -248,7 +340,31 @@ export function FlashcardsView({
                 ? "Key Term & Concept (Front)"
                 : "คีย์เวิร์ดสำคัญ (ด้านหน้า)"}
             </span>
-            <div className="flex items-center space-x-2">
+            <div className="flex items-center gap-2">
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border inline-flex items-center gap-1 ${
+                  !currentSrsState
+                    ? "bg-[#FAF9F5] text-[#6B6A65] border-[#DFDDD6]"
+                    : isDue
+                      ? "bg-[#F6EFE1] text-[#7D5313] border-[#E6D3B1]"
+                      : "bg-[#E7F0EA] text-[#26543A] border-[#C6DDCE]"
+                }`}
+              >
+                <Clock className="w-3 h-3 shrink-0" />
+                <span>
+                  {!currentSrsState
+                    ? language === "en"
+                      ? "New"
+                      : "การ์ดใหม่"
+                    : isDue
+                      ? language === "en"
+                        ? "Due now"
+                        : "ถึงรอบทวน"
+                      : language === "en"
+                        ? `Next: ${formatIntervalShort(currentSrsState.intervalDays, "en")}`
+                        : `ทวนอีก ${formatIntervalShort(currentSrsState.intervalDays, "th")}`}
+                </span>
+              </span>
               {isCurrentMastered && (
                 <span className="px-3 py-1 rounded-full text-xs font-medium bg-[#1F1E1D] text-white inline-flex items-center">
                   <Check className="w-3.5 h-3.5 mr-1 inline shrink-0" />
@@ -320,16 +436,18 @@ export function FlashcardsView({
                 : "คลิกหรือกด Spacebar เพื่อดูเฉลย"}
             </span>
             <span className="hidden sm:inline">
-              {language === "en" ? "Keys: 1 (Review) / 2 (Mastered)" : "กด 1 (ทวนซ้ำ) / 2 (จำได้แล้ว)"}
+              {language === "en"
+                ? "Keys: 1 (Again) · 2 (Hard) · 3 (Good) · 4 (Easy)"
+                : "กด 1 (ลืม) · 2 (ยาก) · 3 (จำได้) · 4 (แม่นมาก)"}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Mastery & Navigation Control Bar */}
-      <div className="bg-white rounded-2xl border border-[#E5E3DC] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* SM-2 Spaced Repetition & Navigation Control Bar */}
+      <div className="bg-white rounded-2xl border border-[#E5E3DC] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Prev / Next */}
-        <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
+        <div className="flex items-center justify-between sm:justify-start gap-2 w-full lg:w-auto">
           <button
             type="button"
             onClick={handlePrev}
@@ -356,23 +474,39 @@ export function FlashcardsView({
           </button>
         </div>
 
-        {/* Learning Assessment Buttons */}
-        <div className="flex items-center gap-2.5 w-full sm:w-auto">
+        {/* 4-Level SM-2 SRS Rating Buttons */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full lg:w-auto">
           <button
             type="button"
-            onClick={() => markMastery(false)}
-            className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-[#FAF9F5] hover:bg-[#EFECE4] text-[#1F1E1D] border border-[#DFDDD6] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            onClick={() => rateCardSrs(1)}
+            className="px-3 py-2 rounded-xl bg-[#FDF8F6] hover:bg-[#F8E9E7] text-[#8E2B22] border border-[#E6C5C1] text-xs font-medium flex flex-col items-center justify-center cursor-pointer transition-colors"
           >
-            <XCircle className="w-4 h-4 text-[#6B6A65] shrink-0" />
-            <span>{language === "en" ? "Needs Review (1)" : "ยังจำไม่ได้ (1)"}</span>
+            <span>{language === "en" ? "Again (1)" : "ลืม (1)"}</span>
+            <span className="text-[10px] opacity-80">{intervalPreviews[1]}</span>
           </button>
           <button
             type="button"
-            onClick={() => markMastery(true)}
-            className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-[#1F1E1D] hover:bg-[#33322F] text-white text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            onClick={() => rateCardSrs(2)}
+            className="px-3 py-2 rounded-xl bg-[#FAF9F5] hover:bg-[#F6EFE1] text-[#7D5313] border border-[#E6D3B1] text-xs font-medium flex flex-col items-center justify-center cursor-pointer transition-colors"
           >
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{language === "en" ? "Mastered (2)" : "จำได้แล้ว (2)"}</span>
+            <span>{language === "en" ? "Hard (2)" : "ยาก (2)"}</span>
+            <span className="text-[10px] opacity-80">{intervalPreviews[2]}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => rateCardSrs(3)}
+            className="px-3 py-2 rounded-xl bg-[#E7F0EA] hover:bg-[#D5E6DB] text-[#26543A] border border-[#C6DDCE] text-xs font-medium flex flex-col items-center justify-center cursor-pointer transition-colors"
+          >
+            <span>{language === "en" ? "Good (3)" : "จำได้ (3)"}</span>
+            <span className="text-[10px] opacity-80">{intervalPreviews[3]}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => rateCardSrs(4)}
+            className="px-3 py-2 rounded-xl bg-[#1F1E1D] hover:bg-[#33322F] text-white text-xs font-medium flex flex-col items-center justify-center cursor-pointer transition-colors"
+          >
+            <span>{language === "en" ? "Easy (4)" : "แม่นมาก (4)"}</span>
+            <span className="text-[10px] opacity-80">{intervalPreviews[4]}</span>
           </button>
         </div>
       </div>

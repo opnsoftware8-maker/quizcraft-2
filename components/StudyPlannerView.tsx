@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import {
   AnalyticsSummary,
+  MistakeBankItem,
   StudyPhase,
   StudyPlan,
   StudyPlanTask,
@@ -45,6 +46,7 @@ import { ProgressDashboard } from "@/components/ProgressDashboard";
 
 interface StudyPlannerViewProps {
   plans: StudyPlan[];
+  mistakes: MistakeBankItem[];
   analytics: AnalyticsSummary;
   isEnrichingPlanId: string | null;
   plannerError: string | null;
@@ -68,6 +70,9 @@ interface StudyPlannerViewProps {
     droppedLowUtilityCount: number;
   };
   onDeletePlan: (planId: string) => void;
+  onToggleMistakeResolved: (mistakeId: string) => void;
+  onDeleteMistake: (mistakeId: string) => void;
+  onRepairMistakes: (items: MistakeBankItem[]) => void;
   onExportJson: () => void;
   onAskTutor: (prompt: string) => void;
   onStartLearnPractice: (
@@ -84,6 +89,7 @@ interface StudyPlannerViewProps {
 
 export function StudyPlannerView({
   plans,
+  mistakes,
   analytics,
   isEnrichingPlanId,
   plannerError,
@@ -93,6 +99,9 @@ export function StudyPlannerView({
   onToggleTask,
   onRebalancePlan,
   onDeletePlan,
+  onToggleMistakeResolved,
+  onDeleteMistake,
+  onRepairMistakes,
   onExportJson,
   onAskTutor,
   onStartLearnPractice,
@@ -672,10 +681,14 @@ export function StudyPlannerView({
           <ProgressDashboard
             analytics={analytics}
             activePlan={activePlan}
+            mistakes={mistakes}
             onGoToPlan={() => setSubTab("plan")}
             onRebalancePlan={handleRebalanceClick}
             onAskTutor={onAskTutor}
             onStartLearnPractice={onStartLearnPractice}
+            onRepairMistakes={onRepairMistakes}
+            onToggleMistakeResolved={onToggleMistakeResolved}
+            onDeleteMistake={onDeleteMistake}
           />
         ) : (
           <div className="space-y-5">

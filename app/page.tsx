@@ -8,12 +8,6 @@ import { ChatComposer } from "@/components/ChatComposer";
 import { ChatMessageList, type ChatMessage } from "@/components/ChatMessageList";
 import { EmptyChatPersonaHero } from "@/components/EmptyChatPersonaHero";
 import { LoginWelcomeView } from "@/components/LoginWelcomeView";
-import { LearningStudio } from "@/components/LearningStudio";
-import { ApiKeyModal } from "@/components/ApiKeyModal";
-import { PersonaModal } from "@/components/PersonaModal";
-import { StudyHistoryModal } from "@/components/StudyHistoryModal";
-import { FeedbackModal } from "@/components/FeedbackModal";
-import { VoiceSettingsModal } from "@/components/VoiceSettingsModal";
 import { AppearanceModal } from "@/components/AppearanceModal";
 import { useOpenSolverCore } from "@/hooks/useOpenSolverCore";
 import dynamic from "next/dynamic";
@@ -23,6 +17,7 @@ import { useStudyHistory } from "@/hooks/useStudyHistory";
 import { useStudyPlanner } from "@/hooks/useStudyPlanner";
 import { useVoiceDubbing } from "@/hooks/useVoiceDubbing";
 import type { StudyHistoryItem } from "@/lib/firestore-study-history";
+import type { MistakeBankItem } from "@/types/study-plan";
 import { type ChatUploadedFile, MAX_CHAT_FILES } from "@/lib/chat-files";
 import { tableToTsv } from "@/lib/structured-table";
 import { useLanguage } from "@/lib/language-context";
@@ -30,6 +25,18 @@ import { useTheme } from "@/lib/theme-context";
 import { useFirebase } from "@/lib/firebase-context";
 import { isValidGeminiApiKeyFormat } from "@/lib/custom-key";
 import { notifyPageVisit } from "@/lib/analytics";
+
+const LearningStudio = dynamic(
+  () => import("@/components/LearningStudio").then((m) => m.LearningStudio),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex-1 flex items-center justify-center bg-[#FAF9F5] text-[#6B6A65]">
+        <Loader2 className="w-5 h-5 animate-spin" />
+      </div>
+    ),
+  }
+);
 
 const StudyPlannerView = dynamic(
   () =>
@@ -42,6 +49,31 @@ const StudyPlannerView = dynamic(
       </div>
     ),
   }
+);
+
+const ApiKeyModal = dynamic(
+  () => import("@/components/ApiKeyModal").then((m) => m.ApiKeyModal),
+  { ssr: false }
+);
+const PersonaModal = dynamic(
+  () => import("@/components/PersonaModal").then((m) => m.PersonaModal),
+  { ssr: false }
+);
+const StudyHistoryModal = dynamic(
+  () =>
+    import("@/components/StudyHistoryModal").then((m) => m.StudyHistoryModal),
+  { ssr: false }
+);
+const FeedbackModal = dynamic(
+  () => import("@/components/FeedbackModal").then((m) => m.FeedbackModal),
+  { ssr: false }
+);
+const VoiceSettingsModal = dynamic(
+  () =>
+    import("@/components/VoiceSettingsModal").then(
+      (m) => m.VoiceSettingsModal
+    ),
+  { ssr: false }
 );
 
 function formatMessageForStudio(msg: ChatMessage): string {
@@ -298,6 +330,40 @@ function ChatWorkspace({ userId }: { userId: string }) {
       }
     },
     [core, historyState.items, language]
+  );
+
+  const handleRepairMistakesFromPlan = useCallback(
+    (items: MistakeBankItem[]) => {
+      if (items.length === 0) return;
+      const summaryLines = items
+        .map(
+          (m, idx) =>
+            `${idx + 1}. [${m.subject}${m.keyConcept ? ` - ${m.keyConcept}` : ""}] ${m.question}\n   Correct answer: ${m.correctText}${m.userChoiceText ? `\n   Previous wrong choice: ${m.userChoiceText}` : ""}`
+        )
+        .join("\n\n");
+
+      const repairNotes =
+        language === "en"
+          ? `TARGETED MISTAKE REPAIR MATERIAL:\n\n${summaryLines}`
+          : `คลังข้อผิดพลาดสำหรับออกข้อสอบซ่อมเฉพาะจุด:\n\n${summaryLines}`;
+
+      const repairPrompt =
+        language === "en"
+          ? "Create fresh conceptual variation questions testing the exact same concepts and traps from these missed questions so the student proves mastery without memorizing answers."
+          : "สร้างโจทย์แนวใหม่ที่วัดมโนทัศน์และจุดหลอกเดียวกันกับข้อที่ผู้เรียนเคยทำผิดเหล่านี้ เพื่อเช็กว่าเข้าใจจริงแล้วโดยไม่ใช่วิธีจำตัวเลือกเดิม";
+
+      core.setNotesText(repairNotes);
+      core.setCustomPrompt(repairPrompt);
+      setSlideDirection(-1);
+      setActivePage("learn");
+      void core.handleStartQuiz({
+        questionCount: Math.max(5, Math.min(12, items.length)),
+        difficulty: "analysis",
+        timerMinutes: Math.max(8, Math.min(20, items.length * 2)),
+        customPrompt: repairPrompt,
+      });
+    },
+    [core, language]
   );
 
   const handleSendChat = useCallback(async () => {
@@ -690,6 +756,7 @@ function ChatWorkspace({ userId }: { userId: string }) {
             >
               <StudyPlannerView
                 plans={planner.plans}
+                mistakes={planner.mistakes}
                 analytics={planner.analytics}
                 isEnrichingPlanId={planner.isEnrichingPlanId}
                 plannerError={planner.plannerError}
@@ -700,6 +767,9 @@ function ChatWorkspace({ userId }: { userId: string }) {
                 onToggleTask={planner.toggleTaskCompleted}
                 onRebalancePlan={planner.rebalancePlan}
                 onDeletePlan={planner.deletePlan}
+                onToggleMistakeResolved={planner.toggleMistakeResolved}
+                onDeleteMistake={planner.deleteMistake}
+                onRepairMistakes={handleRepairMistakesFromPlan}
                 onExportJson={planner.exportStudyDataJson}
                 onAskTutor={handleAskTutorFromPlan}
                 onStartLearnPractice={handleStartLearnFromPlan}
@@ -710,42 +780,50 @@ function ChatWorkspace({ userId }: { userId: string }) {
         </AnimatePresence>
       </div>
 
-      <ApiKeyModal
-        isOpen={isApiKeyModalOpen}
-        onClose={() => setIsApiKeyModalOpen(false)}
-        onKeyChange={(key) => {
-          core.setCustomApiKey(key);
-          voice.clearVoiceError();
-        }}
-      />
+      {isApiKeyModalOpen && (
+        <ApiKeyModal
+          isOpen={isApiKeyModalOpen}
+          onClose={() => setIsApiKeyModalOpen(false)}
+          onKeyChange={(key) => {
+            core.setCustomApiKey(key);
+            voice.clearVoiceError();
+          }}
+        />
+      )}
 
-      <PersonaModal
-        isOpen={isPersonaModalOpen}
-        onClose={() => setIsPersonaModalOpen(false)}
-        personas={personaState.personas}
-        emotions={personaState.emotions}
-        activePersonaId={personaState.activePersonaId}
-        isLoading={personaState.isLoading}
-        onCreatePersona={personaState.createPersona}
-        onUpdatePersona={personaState.updatePersona}
-        onSaveEmotionsForPersona={personaState.saveEmotionsForPersona}
-        onDeletePersona={personaState.deletePersona}
-        onSelectPersona={personaState.selectPersona}
-      />
+      {isPersonaModalOpen && (
+        <PersonaModal
+          isOpen={isPersonaModalOpen}
+          onClose={() => setIsPersonaModalOpen(false)}
+          personas={personaState.personas}
+          emotions={personaState.emotions}
+          activePersonaId={personaState.activePersonaId}
+          isLoading={personaState.isLoading}
+          onCreatePersona={personaState.createPersona}
+          onUpdatePersona={personaState.updatePersona}
+          onSaveEmotionsForPersona={personaState.saveEmotionsForPersona}
+          onDeletePersona={personaState.deletePersona}
+          onSelectPersona={personaState.selectPersona}
+        />
+      )}
 
-      <StudyHistoryModal
-        isOpen={isStudyHistoryModalOpen}
-        onClose={() => setIsStudyHistoryModalOpen(false)}
-        items={historyState.items}
-        isLoading={historyState.isLoading}
-        alreadySelectedIds={attachedHistoryItems.map((i) => i.id)}
-        onConfirmSelection={handleConfirmStudyHistory}
-      />
+      {isStudyHistoryModalOpen && (
+        <StudyHistoryModal
+          isOpen={isStudyHistoryModalOpen}
+          onClose={() => setIsStudyHistoryModalOpen(false)}
+          items={historyState.items}
+          isLoading={historyState.isLoading}
+          alreadySelectedIds={attachedHistoryItems.map((i) => i.id)}
+          onConfirmSelection={handleConfirmStudyHistory}
+        />
+      )}
 
-      <FeedbackModal
-        isOpen={isFeedbackOpen}
-        onClose={() => setIsFeedbackOpen(false)}
-      />
+      {isFeedbackOpen && (
+        <FeedbackModal
+          isOpen={isFeedbackOpen}
+          onClose={() => setIsFeedbackOpen(false)}
+        />
+      )}
 
       <AppearanceModal
         isOpen={isAppearanceModalOpen}

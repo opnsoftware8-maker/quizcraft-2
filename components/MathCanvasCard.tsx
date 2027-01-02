@@ -1,10 +1,22 @@
 "use client";
 
 import React from "react";
+import dynamic from "next/dynamic";
 import { Compass } from "lucide-react";
 import { MathCanvasData } from "@/lib/math-canvas";
-import { MathCanvasView } from "@/components/MathCanvasView";
 import { useLanguage } from "@/lib/language-context";
+
+const MathCanvasView = dynamic(
+  () => import("@/components/MathCanvasView").then((m) => m.MathCanvasView),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-[260px] flex items-center justify-center bg-[#FAF9F5] text-xs text-[#6B6A65]">
+        Loading graph...
+      </div>
+    ),
+  }
+);
 
 interface MathCanvasCardProps {
   canvas: MathCanvasData;
